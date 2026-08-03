@@ -1,0 +1,4 @@
+[SONARR]
+url = http://localhost:8989
+api_key = 
+url_base = 

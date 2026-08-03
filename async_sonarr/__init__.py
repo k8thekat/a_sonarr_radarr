@@ -1,0 +1,805 @@
+"""Copyright (C) 2021-2026 Katelynn Cadwallader.
+
+This file is part of Sonarr API Wrapper.
+
+Sonarr API wrapper is free software; you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation; either version 3, or (at your option)
+any later version.
+
+Sonarr API wrapper is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
+License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Sonarr API wrapper; see the file COPYING.  If not, write to the Free
+Software Foundation, 51 Franklin Street - Fifth Floor, Boston, MA
+02110-1301, USA.
+"""
+
+from __future__ import annotations
+
+__title__ = "Sonarr API wrapper"
+__author__ = "k8thekat"
+__license__ = "GNU"
+__version__ = "1.0.0-dev"
+__credits__ = "The Sonarr team"
+
+import asyncio
+import logging
+import time
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Optional, Self, Union
+
+import aiohttp
+
+from ._enums import *
+from ._enums import CommandName, MonitorType, SignalRAction, SignalRMessage
+from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, affecting, verdict
+from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
+from .modules import Command, DiskSpace, Generic, Health, QualityProfile, QueueRecord, RootFolder, Season, Series, SystemStatus, to_size
+from .signalr import SonarrSignalR
+
+if TYPE_CHECKING:
+    import types
+    from collections.abc import Awaitable, Callable
+
+    from ._types import (
+        CommandPayload,
+        DiskSpacePayload,
+        HealthPayload,
+        QualityProfilePayload,
+        QueuePage,
+        RootFolderPayload,
+        SeriesPayload,
+        SystemStatusPayload,
+        ValidationFailure,
+    )
+
+    EventCallback = Callable[[SignalRMessage, SignalRAction, dict[str, Any]], Awaitable[None]]
+
+LOGGER = logging.getLogger(__name__)
+
+
+class VersionInfo(NamedTuple):
+    major: int
+    minor: int
+    revision: int
+    release_level: Literal["release", "development"]
+
+
+version_info: VersionInfo = VersionInfo(major=1, minor=0, revision=0, release_level="development")
+
+
+__all__ = (
+    "ADVISORIES",
+    "MINIMUM_SAFE",
+    "UNCHECKED",
+    "Advisory",
+    "Command",
+    "CommandName",
+    "CoverType",
+    "DiskSpace",
+    "Health",
+    "MonitorType",
+    "QualityProfile",
+    "QueueRecord",
+    "RootFolder",
+    "Season",
+    "Series",
+    "SeriesStatus",
+    "SeriesType",
+    "SignalRAction",
+    "SignalRMessage",
+    "SonarrAPI",
+    "SonarrAuthError",
+    "SonarrConnectionError",
+    "SonarrError",
+    "SonarrNotFoundError",
+    "SonarrValidationError",
+    "SystemStatus",
+    "Version",
+    "affecting",
+    "to_size",
+    "verdict",
+)
+
+# `GET /series` is un-paginated, so a large library is several MB of JSON per call. The cache below is
+# what makes a command cheap; these are only the ceilings for when nothing has invalidated it.
+LIBRARY_TTL: float = 900.0
+
+# Quality profiles and root folders change when a person edits settings, which the hub tells us about,
+# so this only exists to catch an edit made while the listener was down.
+SETTINGS_TTL: float = 3600.0
+
+DEFAULT_PORT: int = 8989
+DEFAULT_TIMEOUT: float = 30.0
+
+# aiohttp-client-cache reads `expire_after=0` as "do not store this". Sonarr answers are either live
+# state or a write, and this wrapper keeps its own cache with hub invalidation, so an HTTP cache in
+# front of it would only serve a stale library that nothing can invalidate.
+_DO_NOT_CACHE: int = 0
+
+
+class SonarrAPI:
+    """An async client for the Sonarr v3 API, with a library cache the SignalR hub keeps honest.
+
+    The cache is the point of this class. `GET /series` returns the entire library in one un-paginated
+    response, so a command that calls it per invocation is paying megabytes for data that changes a few
+    times a day. Subscribing to the hub instead means an edit, an import or a delete updates one entry
+    in place, and the full fetch only happens at load or after the listener has been away.
+
+    .. note::
+        Call :meth:`connect` before use and :meth:`close` on teardown, or use the class as an async
+        context manager, which does both.
+
+    Attributes
+    ----------
+    base_url: :class:`str`
+        The instance root, without a trailing slash.
+    listener: :class:`Optional[SonarrSignalR]`
+        The hub listener, once :meth:`listen` has been called.
+
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str,
+        session: Optional[aiohttp.ClientSession] = None,
+        *,
+        url_base: str = "",
+        timeout: float = DEFAULT_TIMEOUT,
+    ) -> None:
+        """Build the client. No request is made until something asks for data.
+
+        Parameters
+        ----------
+        base_url: :class:`str`
+            The instance root, eg `http://localhost:8989`. A bare host gets the default port added.
+        api_key: :class:`str`
+            The key from Settings → General → Security.
+        session: :class:`Optional[aiohttp.ClientSession]`, optional
+            A session to borrow, by default `None`, in which case one is created and owned here.
+        url_base: :class:`str`, optional
+            Sonarr's own URL base setting, when it is served under a sub-path, by default `""`.
+        timeout: :class:`float`, optional
+            Per-request timeout in seconds, by default 30.
+
+        """
+        self.base_url: str = self._normalise(base_url)
+        self._api_key: str = api_key
+        self._url_base: str = f"/{url_base.strip('/')}" if url_base.strip("/") else ""
+        self._timeout: aiohttp.ClientTimeout = aiohttp.ClientTimeout(total=timeout)
+
+        self._session: Optional[aiohttp.ClientSession] = session
+        # Only a session we made is ours to close; borrowing the bot's and closing it would take every
+        # other cog's HTTP down with this one.
+        self._owns_session: bool = session is None
+        # An `aiohttp_client_cache.CachedSession` quietly stores GETs on disk, which for a live library
+        # is worse than no cache at all. Detected rather than imported, so this stays dependency free.
+        self._cache_aware: bool = hasattr(session, "disabled")
+
+        self.listener: Optional[SonarrSignalR] = None
+        self._event_callbacks: list[EventCallback] = []
+        # Kept so `check_version` can answer without a request; refreshed by every `system_status` read.
+        self._status: Optional[SystemStatus] = None
+
+        self._series_cache: dict[int, Series] = {}
+        self._series_fetched: float = 0.0
+        self._profiles_cache: list[QualityProfile] = []
+        self._profiles_fetched: float = 0.0
+        self._folders_cache: list[RootFolder] = []
+        self._folders_fetched: float = 0.0
+        # Guards the library refresh; four autocompletes firing at once should cause one fetch, not four.
+        self._library_lock: asyncio.Lock = asyncio.Lock()
+
+    @staticmethod
+    def _normalise(base_url: str) -> str:
+        """Returns the base URL with a scheme, without a trailing slash, and with the default port when bare."""
+        url: str = base_url.strip().rstrip("/")
+        if not url.startswith(("http://", "https://")):
+            url = f"http://{url}"
+        # A host with no port at all almost certainly means the default; a host with a path is left alone.
+        host: str = url.split("://", 1)[1]
+        if ":" not in host and "/" not in host:
+            url = f"{url}:{DEFAULT_PORT}"
+        return url
+
+    async def __aenter__(self) -> Self:
+        await self.connect()
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: Optional[type[BaseException]],
+        exc_value: Optional[BaseException],
+        traceback: Optional[types.TracebackType],
+    ) -> None:
+        await self.close()
+
+    @property
+    def session(self) -> aiohttp.ClientSession:
+        """Returns the session, creating one on first use when none was supplied."""
+        if self._session is None or self._session.closed:
+            self._session = aiohttp.ClientSession()
+            self._owns_session = True
+            self._cache_aware = False
+            LOGGER.debug("<%s.%s> | Created a local session", __class__.__name__, "session")
+        return self._session
+
+    @property
+    def api_url(self) -> str:
+        """Returns the v3 API root."""
+        return f"{self.base_url}{self._url_base}/api/v3"
+
+    async def connect(self) -> SystemStatus:
+        """Prove the URL and the key are both right, and warm the caches an add depends on.
+
+        Returns
+        -------
+        :class:`SystemStatus`
+            Sonarr's own version and build information.
+
+        Raises
+        ------
+        SonarrAuthError
+            The API key was refused.
+        SonarrConnectionError
+            Sonarr could not be reached at all.
+
+        """
+        status: SystemStatus = await self.system_status()
+        LOGGER.info(
+            "<%s.%s> | Connected | Instance: %s | Version: %s | Docker: %s",
+            __class__.__name__,
+            "connect",
+            status.instance_name,
+            status.version,
+            status.is_docker,
+        )
+        # Checked on every connect rather than on request, so an instance that is behind says so in the
+        # log at start-up instead of waiting for somebody to ask.
+        self.check_version(status=status)
+        await self.quality_profiles()
+        await self.root_folders()
+        return status
+
+    def check_version(self, status: Optional[SystemStatus] = None) -> tuple[bool, list[Advisory]]:
+        """Test the running version against the published Sonarr advisories.
+
+        .. warning::
+            A pass means the build is past every fix in :data:`ADVISORIES` — it is not a clean bill of
+            health. :class:`Advisory` carries what each flaw allows, and :data:`UNCHECKED` lists the
+            advisories no version number can settle.
+
+        Parameters
+        ----------
+        status: :class:`Optional[SystemStatus]`, optional
+            A status already in hand, by default `None`, which uses the one cached from :meth:`connect`.
+
+        Returns
+        -------
+        :class:`tuple[bool, list[Advisory]]`
+            Whether the version passed, and the advisories that applied if it did not.
+
+        """
+        subject: Optional[SystemStatus] = status if status is not None else self._status
+        if status is not None:
+            self._status = status
+        if subject is None:
+            return verdict(version=None)
+
+        # Docker and the `osName` are the only platform hints Sonarr gives, and the Windows-only
+        # advisory has to be reported rather than dropped when neither settles it.
+        on_windows: Optional[bool] = None
+        if subject.is_docker:
+            on_windows = False
+        elif subject.os_name:
+            on_windows = subject.os_name.casefold().startswith("win")
+
+        return verdict(version=Version.parse(subject.version), on_windows=on_windows)
+
+    async def close(self) -> None:
+        """Stop the listener and release the session, if this client owns one."""
+        if self.listener is not None:
+            await self.listener.stop()
+            self.listener = None
+        if self._owns_session and self._session is not None and not self._session.closed:
+            await self._session.close()
+        LOGGER.debug("<%s.%s> | Closed", __class__.__name__, "close")
+
+    # ---------------------------------------------------------------------------
+    # Requests
+    # ---------------------------------------------------------------------------
+
+    def _safe(self, url: str) -> str:
+        """Returns a URL safe to log; the key never travels in one, but a caller could have put it there."""
+        return url.replace(self._api_key, "<api_key>") if self._api_key else url
+
+    async def _request(
+        self,
+        method: Literal["GET", "POST", "PUT", "DELETE"],
+        path: str,
+        *,
+        params: Optional[dict[str, Any]] = None,
+        json_body: Optional[Any] = None,
+    ) -> Any:
+        """Make one request against the v3 API and return its decoded body.
+
+        The key goes in `X-Api-Key` and never in the query string. Sonarr accepts `?apikey=`, but that
+        writes the key into the access log of every proxy on the path, and into Sonarr's own.
+
+        Parameters
+        ----------
+        method: :class:`Literal["GET", "POST", "PUT", "DELETE"]`
+            The HTTP verb.
+        path: :class:`str`
+            The path below `/api/v3`, with or without a leading slash.
+        params: :class:`Optional[dict[str, Any]]`, optional
+            Query parameters, by default `None`.
+        json_body: :class:`Optional[Any]`, optional
+            A body to send as JSON, by default `None`.
+
+        Returns
+        -------
+        :class:`Any`
+            The decoded response, or `None` for the empty body a `DELETE` answers with.
+
+        Raises
+        ------
+        SonarrAuthError
+            A `401` or `403`.
+        SonarrNotFoundError
+            A `404`.
+        SonarrValidationError
+            A `400`, carrying whatever Sonarr objected to.
+        SonarrConnectionError
+            The request never got an answer.
+        SonarrError
+            Any other unexpected status.
+
+        """
+        url: str = f"{self.api_url}/{path.lstrip('/')}"
+        headers: dict[str, str] = {"X-Api-Key": self._api_key, "Accept": "application/json"}
+        options: dict[str, Any] = {"params": params, "json": json_body, "headers": headers, "timeout": self._timeout}
+        if self._cache_aware:
+            options["expire_after"] = _DO_NOT_CACHE
+
+        try:
+            async with self.session.request(method=method, url=url, **options) as response:
+                # A 204 or an empty 200 is a normal answer to a delete; asking it for JSON is not.
+                body: Any = None
+                if response.status != 204 and response.content_length != 0:
+                    try:
+                        body = await response.json(content_type=None)
+                    except ValueError:
+                        body = await response.text()
+
+                if response.status in {200, 201, 202, 204}:
+                    return body
+                raise self._error(status=response.status, url=url, body=body)
+        except aiohttp.ClientError as error:
+            raise SonarrConnectionError(self._safe(url), str(error)) from error
+        except TimeoutError as error:
+            raise SonarrConnectionError(self._safe(url), f"The request timed out after {self._timeout.total}s.") from error
+        return None
+
+    def _error(self, status: int, url: str, body: Any) -> SonarrError:
+        """Returns the exception a refused response deserves, for the caller to raise."""
+        safe: str = self._safe(url)
+        if status in {401, 403}:
+            return SonarrAuthError(status, safe, "The API key was refused; check Settings → General → Security.")
+        if status == 404:
+            return SonarrNotFoundError(status, safe, "Sonarr has no such resource.")
+        if status == 400 and isinstance(body, list):
+            failures: list[ValidationFailure] = [entry for entry in body if isinstance(entry, dict)]
+            return SonarrValidationError(status, safe, failures)
+        reason: str = body.get("message", "") if isinstance(body, dict) else str(body)[:200]
+        return SonarrError(status, safe, reason or "No reason given.")
+
+    # ---------------------------------------------------------------------------
+    # System
+    # ---------------------------------------------------------------------------
+
+    async def system_status(self) -> SystemStatus:
+        """Return Sonarr's version and build information."""
+        payload: SystemStatusPayload = await self._request("GET", "system/status")
+        self._status = SystemStatus(data=payload)
+        return self._status
+
+    async def health(self) -> list[Health]:
+        """Return Sonarr's outstanding health warnings; an empty list is the good case."""
+        payload: list[HealthPayload] = await self._request("GET", "health")
+        return [Health(data=entry) for entry in payload]
+
+    async def disk_space(self) -> list[DiskSpace]:
+        """Return free and total space for every mount Sonarr can see."""
+        payload: list[DiskSpacePayload] = await self._request("GET", "diskspace")
+        return [DiskSpace(data=entry) for entry in payload]
+
+    # ---------------------------------------------------------------------------
+    # Library
+    # ---------------------------------------------------------------------------
+
+    async def library(self, *, force: bool = False) -> list[Series]:
+        """Return every series Sonarr has, from cache when the cache is warm.
+
+        Parameters
+        ----------
+        force: :class:`bool`, optional
+            Refetch even when the cache is fresh, by default False.
+
+        Returns
+        -------
+        :class:`list[Series]`
+            The library, sorted by sort title.
+
+        """
+        async with self._library_lock:
+            stale: bool = (time.monotonic() - self._series_fetched) > LIBRARY_TTL
+            if force or stale or not self._series_cache:
+                payload: list[SeriesPayload] = await self._request("GET", "series")
+                self._series_cache = {entry.get("id", 0): Series(data=entry) for entry in payload}
+                self._series_fetched = time.monotonic()
+                LOGGER.info("<%s.%s> | Library refreshed | Series: %s", __class__.__name__, "library", len(self._series_cache))
+        return sorted(self._series_cache.values(), key=lambda series: series.sort_title)
+
+    async def get_series(self, series_id: int, *, force: bool = False) -> Optional[Series]:
+        """Return one series by its Sonarr id.
+
+        Served from the cache when possible; a miss falls through to `GET /series/{id}` rather than
+        refetching the whole library for one row.
+
+        Parameters
+        ----------
+        series_id: :class:`int`
+            Sonarr's internal id, not the TVDB id.
+        force: :class:`bool`, optional
+            Skip the cache and ask Sonarr, by default False.
+
+        Returns
+        -------
+        :class:`Optional[Series]`
+            The series, or `None` when Sonarr no longer has it.
+
+        """
+        if not force:
+            cached: Optional[Series] = self._series_cache.get(series_id)
+            if cached is not None:
+                return cached
+        try:
+            payload: SeriesPayload = await self._request("GET", f"series/{series_id}")
+        except SonarrNotFoundError:
+            self._series_cache.pop(series_id, None)
+            return None
+        series: Series = Series(data=payload)
+        self._series_cache[series.id] = series
+        return series
+
+    async def find(self, term: str, *, limit: int = 25) -> list[Series]:
+        """Search the *cached library* for a series by title.
+
+        This is the autocomplete path; it never leaves the process. Use :meth:`lookup` to search TVDB
+        for something not yet added.
+
+        Parameters
+        ----------
+        term: :class:`str`
+            A case-insensitive substring of the title.
+        limit: :class:`int`, optional
+            How many to return, by default 25 — Discord's ceiling for choices and select options.
+
+        Returns
+        -------
+        :class:`list[Series]`
+            Matches, titles that start with the term first.
+
+        """
+        needle: str = term.strip().casefold()
+        library: list[Series] = await self.library()
+        if not needle:
+            return library[:limit]
+
+        starts: list[Series] = []
+        contains: list[Series] = []
+        for series in library:
+            title: str = series.title.casefold()
+            if title.startswith(needle):
+                starts.append(series)
+            elif needle in title:
+                contains.append(series)
+        return (starts + contains)[:limit]
+
+    async def lookup(self, term: str, *, limit: int = 25) -> list[Series]:
+        """Search TVDB through Sonarr's metadata proxy for a series to add.
+
+        Results already in the library come back with a real `id`, so :attr:`Series.in_library` tells a
+        caller whether adding is even on offer.
+
+        Parameters
+        ----------
+        term: :class:`str`
+            A title, or an id term such as `tvdb:121361`.
+        limit: :class:`int`, optional
+            How many to return, by default 25.
+
+        Returns
+        -------
+        :class:`list[Series]`
+            Results in Sonarr's own relevance order.
+
+        """
+        payload: list[SeriesPayload] = await self._request("GET", "series/lookup", params={"term": term})
+        return [Series(data=entry) for entry in payload[:limit]]
+
+    async def add_series(
+        self,
+        series: Series,
+        *,
+        quality_profile_id: int,
+        root_folder_path: str,
+        monitor: MonitorType = MonitorType.all,
+        series_type: Optional[str] = None,
+        season_folder: bool = True,
+        search_for_missing: bool = True,
+        tags: Optional[list[int]] = None,
+    ) -> Series:
+        """Add a series from a lookup result.
+
+        Sends the lookup payload back with the local settings written over it, which is what Sonarr's
+        own UI does — the metadata Sonarr needs is already in the result, and rebuilding it by hand is
+        how fields get dropped.
+
+        Parameters
+        ----------
+        series: :class:`Series`
+            A result from :meth:`lookup`.
+        quality_profile_id: :class:`int`
+            From :meth:`quality_profiles`.
+        root_folder_path: :class:`str`
+            From :meth:`root_folders`.
+        monitor: :class:`MonitorType`, optional
+            Which episodes to monitor on add, by default :attr:`MonitorType.all`.
+        series_type: :class:`Optional[str]`, optional
+            Override the parsing mode, by default `None`, which keeps what the lookup said.
+        season_folder: :class:`bool`, optional
+            Store each season in its own folder, by default True.
+        search_for_missing: :class:`bool`, optional
+            Start searching as soon as it is added, by default True.
+        tags: :class:`Optional[list[int]]`, optional
+            Tag ids to apply, by default `None`.
+
+        Returns
+        -------
+        :class:`Series`
+            The created series, now with a real id.
+
+        Raises
+        ------
+        SonarrValidationError
+            Sonarr refused it — most often because it is already in the library.
+
+        """
+        body: dict[str, Any] = dict(series.to_json())
+        body.update(
+            {
+                "qualityProfileId": quality_profile_id,
+                "rootFolderPath": root_folder_path,
+                "monitored": monitor is not MonitorType.none,
+                "seasonFolder": season_folder,
+                "tags": tags if tags is not None else [],
+                "addOptions": {
+                    "monitor": monitor.value,
+                    "searchForMissingEpisodes": search_for_missing,
+                    "searchForCutoffUnmetEpisodes": False,
+                },
+            }
+        )
+        if series_type is not None:
+            body["seriesType"] = series_type
+        # A lookup result carries `id: 0`; leaving it in makes Sonarr read the POST as an edit of a row
+        # that does not exist.
+        body.pop("id", None)
+
+        payload: SeriesPayload = await self._request("POST", "series", json_body=body)
+        added: Series = Series(data=payload)
+        self._series_cache[added.id] = added
+        LOGGER.info("<%s.%s> | Added | Title: %s | Id: %s", __class__.__name__, "add_series", added.title, added.id)
+        return added
+
+    async def delete_series(self, series_id: int, *, delete_files: bool = False, add_exclusion: bool = False) -> None:
+        """Remove a series from the library.
+
+        Parameters
+        ----------
+        series_id: :class:`int`
+            Sonarr's internal id.
+        delete_files: :class:`bool`, optional
+            Also delete what is on disk, by default False.
+        add_exclusion: :class:`bool`, optional
+            Stop import lists from adding it back, by default False.
+
+        .. warning::
+            `delete_files` is not recoverable through Sonarr; it removes the series folder.
+
+        """
+        params: dict[str, str] = {
+            "deleteFiles": str(delete_files).lower(),
+            "addImportListExclusion": str(add_exclusion).lower(),
+        }
+        await self._request("DELETE", f"series/{series_id}", params=params)
+        self._series_cache.pop(series_id, None)
+        LOGGER.info(
+            "<%s.%s> | Removed | Id: %s | Files deleted: %s",
+            __class__.__name__,
+            "delete_series",
+            series_id,
+            delete_files,
+        )
+
+    # ---------------------------------------------------------------------------
+    # Settings and status
+    # ---------------------------------------------------------------------------
+
+    async def quality_profiles(self, *, force: bool = False) -> list[QualityProfile]:
+        """Return the quality profiles an add can choose between."""
+        if force or not self._profiles_cache or (time.monotonic() - self._profiles_fetched) > SETTINGS_TTL:
+            payload: list[QualityProfilePayload] = await self._request("GET", "qualityprofile")
+            self._profiles_cache = [QualityProfile(data=entry) for entry in payload]
+            self._profiles_fetched = time.monotonic()
+        return self._profiles_cache
+
+    async def root_folders(self, *, force: bool = False) -> list[RootFolder]:
+        """Return the root folders an add can write into."""
+        if force or not self._folders_cache or (time.monotonic() - self._folders_fetched) > SETTINGS_TTL:
+            payload: list[RootFolderPayload] = await self._request("GET", "rootfolder")
+            self._folders_cache = [RootFolder(data=entry) for entry in payload]
+            self._folders_fetched = time.monotonic()
+        return self._folders_cache
+
+    async def queue(self, *, page_size: int = 50, include_series: bool = True) -> list[QueueRecord]:
+        """Return what Sonarr is downloading or importing right now.
+
+        Never cached — a queue that is a minute old is worse than no queue, and it is the one endpoint
+        the hub sends a message for on nearly every change.
+
+        Parameters
+        ----------
+        page_size: :class:`int`, optional
+            How many records to ask for, by default 50.
+        include_series: :class:`bool`, optional
+            Ask Sonarr to embed the series on each record, by default True.
+
+        Returns
+        -------
+        :class:`list[QueueRecord]`
+            The current queue.
+
+        """
+        params: dict[str, Any] = {
+            "page": 1,
+            "pageSize": page_size,
+            "includeSeries": str(include_series).lower(),
+            "includeUnknownSeriesItems": "false",
+        }
+        payload: QueuePage = await self._request("GET", "queue", params=params)
+        return [QueueRecord(data=entry) for entry in payload.get("records", [])]
+
+    async def send_command(self, name: CommandName, **fields: Any) -> Command:
+        """Queue one of Sonarr's own commands.
+
+        Parameters
+        ----------
+        name: :class:`CommandName`
+            The command to run.
+        **fields: :class:`Any`
+            Command specific keys, eg `seriesId` for a series search.
+
+        Returns
+        -------
+        :class:`Command`
+            The receipt; the work runs afterwards on Sonarr's task queue.
+
+        """
+        body: dict[str, Any] = {"name": name.value, **fields}
+        payload: CommandPayload = await self._request("POST", "command", json_body=body)
+        LOGGER.info("<%s.%s> | Queued | Command: %s | Fields: %s", __class__.__name__, "send_command", name.value, fields)
+        return Command(data=payload)
+
+    async def search_series(self, series_id: int) -> Command:
+        """Ask Sonarr to search every monitored episode of a series."""
+        return await self.send_command(CommandName.series_search, seriesId=series_id)
+
+    async def refresh_series(self, series_id: int) -> Command:
+        """Ask Sonarr to refresh a series' metadata and rescan its folder."""
+        return await self.send_command(CommandName.refresh_series, seriesId=series_id)
+
+    # ---------------------------------------------------------------------------
+    # SignalR
+    # ---------------------------------------------------------------------------
+
+    async def listen(self, callback: Optional[EventCallback] = None) -> None:
+        """Start the hub listener, so the cache maintains itself.
+
+        Every message updates the cache first, then reaches the callbacks. A consumer therefore never
+        sees an event that describes a change the cache has not already applied.
+
+        Parameters
+        ----------
+        callback: :class:`Optional[EventCallback]`, optional
+            Awaited after each message, by default `None`. Register more with :meth:`subscribe`.
+
+        """
+        if callback is not None:
+            self.subscribe(callback=callback)
+        if self.listener is None:
+            self.listener = SonarrSignalR(
+                base_url=self.base_url,
+                api_key=self._api_key,
+                session=self.session,
+                callback=self._on_event,
+                url_base=self._url_base,
+            )
+        await self.listener.start()
+
+    def subscribe(self, callback: EventCallback) -> None:
+        """Register a callback for hub messages."""
+        if callback not in self._event_callbacks:
+            self._event_callbacks.append(callback)
+
+    def unsubscribe(self, callback: EventCallback) -> None:
+        """Remove a previously registered callback."""
+        if callback in self._event_callbacks:
+            self._event_callbacks.remove(callback)
+
+    @property
+    def listening(self) -> bool:
+        """Whether the hub listener is currently connected."""
+        return self.listener is not None and self.listener.connected
+
+    async def _on_event(self, name: SignalRMessage, action: SignalRAction, resource: dict[str, Any]) -> None:
+        """Apply a hub message to the cache, then fan it out to the subscribers."""
+        if name is SignalRMessage.series:
+            self._apply_series(action=action, resource=resource)
+        elif name is SignalRMessage.episode_file and action is not SignalRAction.sync:
+            # An import changes a series' counts without sending a series message. Refetching the one
+            # series is a few KB; marking the whole library stale would cost megabytes per episode.
+            await self._refresh_series(series_id=resource.get("seriesId"))
+
+        for callback in list(self._event_callbacks):
+            try:
+                await callback(name, action, resource)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                LOGGER.exception("<%s.%s> | Subscriber raised | Name: %s", __class__.__name__, "_on_event", name)
+
+    def _apply_series(self, action: SignalRAction, resource: dict[str, Any]) -> None:
+        """Update the library cache from a `series` hub message."""
+        if action is SignalRAction.sync or not resource:
+            # A bulk edit arrives as one `sync` with no body; the next read refetches.
+            self._series_fetched = 0.0
+            return
+
+        series_id: int = resource.get("id", 0)
+        if action is SignalRAction.deleted:
+            self._series_cache.pop(series_id, None)
+            LOGGER.debug("<%s.%s> | Cache drop | Id: %s", __class__.__name__, "_apply_series", series_id)
+            return
+
+        series: Series = Series(data=resource)  # type: ignore[arg-type] # the hub sends a whole SeriesPayload
+        self._series_cache[series.id] = series
+        LOGGER.debug("<%s.%s> | Cache update | Title: %s | Action: %s", __class__.__name__, "_apply_series", series.title, action)
+
+    async def _refresh_series(self, series_id: Optional[int]) -> None:
+        """Re-read one series into the cache, or mark the library stale when the id is unknown."""
+        if not series_id:
+            self._series_fetched = 0.0
+            return
+        try:
+            await self.get_series(series_id=series_id, force=True)
+        except SonarrError:
+            # The series may have been deleted between the event and this read; the next full refresh
+            # settles it either way, and a listener callback is no place to raise.
+            LOGGER.debug("<%s.%s> | Refresh failed | Id: %s", __class__.__name__, "_refresh_series", series_id)
