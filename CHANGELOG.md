@@ -1,0 +1,55 @@
+# CHANGELOG
+
+## `ResponseDataAlias` and `_ErrorBody` type aliases
+
+# __init__.py
+- Defined `ResponseDataAlias` inside `TYPE_CHECKING` as a `Union` of every response TypedDict
+    - Documents the concrete return of `_request`; signature stays `Any` because pyright strict
+      won't narrow a `Union | Any` to a specific TypedDict member without key checks
+- Moved `_ErrorBody` alias into `TYPE_CHECKING` alongside `ErrorPayload` and `ValidationFailure`
+    - `from __future__ import annotations` makes all annotations lazy, so TYPE_CHECKING-only
+      names work in parameter annotations
+- Removed the bare `Any` annotation from the local `body` variable in `_request`
+- Removed the runtime import of `ErrorPayload` and `ValidationFailure` that the old
+  module-level `_ErrorBody` assignment needed
+
+## Typed error responses and tightened `_request` hints
+
+# _types.py
+- Added `ErrorPayload` TypedDict for non-validation error responses
+
+# __init__.py
+- `_error` body parameter typed as `list[ValidationFailure] | ErrorPayload | str | None`
+    - `isinstance` checks now narrow to the real TypedDicts instead of `Unknown`
+    - Removed the intermediate `failures` list comprehension; `body` passes directly after narrowing
+- `json_body` parameter typed as `Optional[dict[str, Any]]` instead of `Optional[Any]`
+- `ErrorPayload` and `ValidationFailure` kept in `TYPE_CHECKING` alongside the `_ErrorBody` alias
+
+## RadarrAPI inheritance off SonarrAPI
+
+# __init__.py
+- Added `RadarrAPI(SonarrAPI)` subclass for the Radarr v3 API
+    - Overrides 8 class-level attributes to swap resource paths, default port, hub messages and query params
+    - `add_movie()`, `search_movie()`, `refresh_movie()` for movie-specific operations
+    - `check_version()` skips Sonarr advisories since they don't apply to Radarr
+- Added class-level configuration attributes to `SonarrAPI` so subclasses can override them
+    - `_default_port`, `_library_resource`, `_queue_include_param`, `_queue_unknown_param`
+    - `_delete_exclusion_param`, `_hub_library_message`, `_hub_file_message`, `_hub_file_id_key`
+- Changed `_normalise` from `@staticmethod` to `@classmethod` to use `cls._default_port`
+- Updated `library()`, `get_series()`, `lookup()`, `add_series()`, `delete_series()`, `queue()`, `_on_event()` to use class attributes instead of hardcoded values
+- Added `DEFAULT_RADARR_PORT = 7878`
+- Added `RadarrAPI` to `__all__`
+
+# _enums.py
+- Added Radarr command names to `CommandName`
+    - `movies_search`, `refresh_movie`, `rescan_movie`, `missing_movies_search`
+- Added Radarr hub messages to `SignalRMessage`
+    - `movie`, `movie_file`
+
+# local.py
+- `ini_load()` now accepts a `section` parameter, defaults to `"SONARR"`
+- Added `radarr_test()` function reading from `[RADARR]`
+- Added `-radarr` launch arg
+
+# local.ini.sample
+- Added `[RADARR]` section with default port 7878

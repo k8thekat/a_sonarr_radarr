@@ -29,7 +29,7 @@ __credits__ = "The Sonarr team"
 import asyncio
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Optional, Self, Union
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, Optional, Self
 
 import aiohttp
 
@@ -37,16 +37,18 @@ from ._enums import *
 from ._enums import CommandName, MonitorType, SignalRAction, SignalRMessage
 from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, affecting, verdict
 from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
-from .modules import Command, DiskSpace, Generic, Health, QualityProfile, QueueRecord, RootFolder, Season, Series, SystemStatus, to_size
+from .modules import Command, DiskSpace, Health, QualityProfile, QueueRecord, RootFolder, Season, Series, SystemStatus, to_size
 from .signalr import SonarrSignalR
 
 if TYPE_CHECKING:
     import types
     from collections.abc import Awaitable, Callable
+    from typing import Union
 
     from ._types import (
         CommandPayload,
         DiskSpacePayload,
+        ErrorPayload,
         HealthPayload,
         QualityProfilePayload,
         QueuePage,
@@ -57,6 +59,27 @@ if TYPE_CHECKING:
     )
 
     EventCallback = Callable[[SignalRMessage, SignalRAction, dict[str, Any]], Awaitable[None]]
+
+    ResponseDataAlias = Union[
+        SystemStatusPayload,
+        SeriesPayload,
+        list[SeriesPayload],
+        QualityProfilePayload,
+        list[QualityProfilePayload],
+        RootFolderPayload,
+        list[RootFolderPayload],
+        QueuePage,
+        CommandPayload,
+        HealthPayload,
+        list[HealthPayload],
+        DiskSpacePayload,
+        list[DiskSpacePayload],
+    ]
+
+    # The decoded body from a *failed* response. A 400 carries an array of `ValidationFailure` dicts,
+    # other error statuses carry an `ErrorPayload` with a `message` key, and the `str` fallback covers
+    # a body that was not valid JSON.
+    _ErrorBody = Union[list[ValidationFailure], ErrorPayload, str, None]
 
 LOGGER = logging.getLogger(__name__)
 
@@ -84,6 +107,7 @@ __all__ = (
     "MonitorType",
     "QualityProfile",
     "QueueRecord",
+    "RadarrAPI",
     "RootFolder",
     "Season",
     "Series",
@@ -113,13 +137,13 @@ LIBRARY_TTL: float = 900.0
 SETTINGS_TTL: float = 3600.0
 
 DEFAULT_PORT: int = 8989
+DEFAULT_RADARR_PORT: int = 7878
 DEFAULT_TIMEOUT: float = 30.0
 
 # aiohttp-client-cache reads `expire_after=0` as "do not store this". Sonarr answers are either live
 # state or a write, and this wrapper keeps its own cache with hub invalidation, so an HTTP cache in
 # front of it would only serve a stale library that nothing can invalidate.
 _DO_NOT_CACHE: int = 0
-
 
 class SonarrAPI:
     """An async client for the Sonarr v3 API, with a library cache the SignalR hub keeps honest.
@@ -141,6 +165,16 @@ class SonarrAPI:
         The hub listener, once :meth:`listen` has been called.
 
     """
+
+    # Overridden by RadarrAPI to hit the right endpoints, default port, hub messages and query params.
+    _default_port: ClassVar[int] = DEFAULT_PORT
+    _library_resource: ClassVar[str] = "series"
+    _queue_include_param: ClassVar[str] = "includeSeries"
+    _queue_unknown_param: ClassVar[str] = "includeUnknownSeriesItems"
+    _delete_exclusion_param: ClassVar[str] = "addImportListExclusion"
+    _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.series
+    _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.episode_file
+    _hub_file_id_key: ClassVar[str] = "seriesId"
 
     def __init__(
         self,
@@ -194,8 +228,8 @@ class SonarrAPI:
         # Guards the library refresh; four autocompletes firing at once should cause one fetch, not four.
         self._library_lock: asyncio.Lock = asyncio.Lock()
 
-    @staticmethod
-    def _normalise(base_url: str) -> str:
+    @classmethod
+    def _normalise(cls, base_url: str) -> str:
         """Returns the base URL with a scheme, without a trailing slash, and with the default port when bare."""
         url: str = base_url.strip().rstrip("/")
         if not url.startswith(("http://", "https://")):
@@ -203,7 +237,7 @@ class SonarrAPI:
         # A host with no port at all almost certainly means the default; a host with a path is left alone.
         host: str = url.split("://", 1)[1]
         if ":" not in host and "/" not in host:
-            url = f"{url}:{DEFAULT_PORT}"
+            url = f"{url}:{cls._default_port}"
         return url
 
     async def __aenter__(self) -> Self:
@@ -323,12 +357,17 @@ class SonarrAPI:
         path: str,
         *,
         params: Optional[dict[str, Any]] = None,
-        json_body: Optional[Any] = None,
+        json_body: Optional[dict[str, Any]] = None,
     ) -> Any:
         """Make one request against the v3 API and return its decoded body.
 
         The key goes in `X-Api-Key` and never in the query string. Sonarr accepts `?apikey=`, but that
         writes the key into the access log of every proxy on the path, and into Sonarr's own.
+
+        The concrete return is one of the members of :data:`ResponseDataAlias`; the signature stays
+        ``Any`` because ``aiohttp`` hands us an untyped JSON decode, and pyright strict won't narrow a
+        ``Union | Any`` to a specific TypedDict member without explicit key checks — but every caller
+        already annotates the result with the exact payload type it expects.
 
         Parameters
         ----------
@@ -338,12 +377,12 @@ class SonarrAPI:
             The path below `/api/v3`, with or without a leading slash.
         params: :class:`Optional[dict[str, Any]]`, optional
             Query parameters, by default `None`.
-        json_body: :class:`Optional[Any]`, optional
-            A body to send as JSON, by default `None`.
+        json_body: :class:`Optional[dict[str, Any]]`, optional
+            A JSON object to send as the request body, by default `None`.
 
         Returns
         -------
-        :class:`Any`
+        :data:`ResponseDataAlias`
             The decoded response, or `None` for the empty body a `DELETE` answers with.
 
         Raises
@@ -369,7 +408,7 @@ class SonarrAPI:
         try:
             async with self.session.request(method=method, url=url, **options) as response:
                 # A 204 or an empty 200 is a normal answer to a delete; asking it for JSON is not.
-                body: Any = None
+                body = None
                 if response.status != 204 and response.content_length != 0:
                     try:
                         body = await response.json(content_type=None)
@@ -383,9 +422,8 @@ class SonarrAPI:
             raise SonarrConnectionError(self._safe(url), str(error)) from error
         except TimeoutError as error:
             raise SonarrConnectionError(self._safe(url), f"The request timed out after {self._timeout.total}s.") from error
-        return None
 
-    def _error(self, status: int, url: str, body: Any) -> SonarrError:
+    def _error(self, status: int, url: str, body: _ErrorBody) -> SonarrError:
         """Returns the exception a refused response deserves, for the caller to raise."""
         safe: str = self._safe(url)
         if status in {401, 403}:
@@ -393,8 +431,7 @@ class SonarrAPI:
         if status == 404:
             return SonarrNotFoundError(status, safe, "Sonarr has no such resource.")
         if status == 400 and isinstance(body, list):
-            failures: list[ValidationFailure] = [entry for entry in body if isinstance(entry, dict)]
-            return SonarrValidationError(status, safe, failures)
+            return SonarrValidationError(status, safe, body)
         reason: str = body.get("message", "") if isinstance(body, dict) else str(body)[:200]
         return SonarrError(status, safe, reason or "No reason given.")
 
@@ -439,10 +476,10 @@ class SonarrAPI:
         async with self._library_lock:
             stale: bool = (time.monotonic() - self._series_fetched) > LIBRARY_TTL
             if force or stale or not self._series_cache:
-                payload: list[SeriesPayload] = await self._request("GET", "series")
+                payload: list[SeriesPayload] = await self._request("GET", self._library_resource)
                 self._series_cache = {entry.get("id", 0): Series(data=entry) for entry in payload}
                 self._series_fetched = time.monotonic()
-                LOGGER.info("<%s.%s> | Library refreshed | Series: %s", __class__.__name__, "library", len(self._series_cache))
+                LOGGER.info("<%s.%s> | Library refreshed | Count: %s", type(self).__name__, "library", len(self._series_cache))
         return sorted(self._series_cache.values(), key=lambda series: series.sort_title)
 
     async def get_series(self, series_id: int, *, force: bool = False) -> Optional[Series]:
@@ -469,7 +506,7 @@ class SonarrAPI:
             if cached is not None:
                 return cached
         try:
-            payload: SeriesPayload = await self._request("GET", f"series/{series_id}")
+            payload: SeriesPayload = await self._request("GET", f"{self._library_resource}/{series_id}")
         except SonarrNotFoundError:
             self._series_cache.pop(series_id, None)
             return None
@@ -530,7 +567,7 @@ class SonarrAPI:
             Results in Sonarr's own relevance order.
 
         """
-        payload: list[SeriesPayload] = await self._request("GET", "series/lookup", params={"term": term})
+        payload: list[SeriesPayload] = await self._request("GET", f"{self._library_resource}/lookup", params={"term": term})
         return [Series(data=entry) for entry in payload[:limit]]
 
     async def add_series(
@@ -582,30 +619,28 @@ class SonarrAPI:
 
         """
         body: dict[str, Any] = dict(series.to_json())
-        body.update(
-            {
-                "qualityProfileId": quality_profile_id,
-                "rootFolderPath": root_folder_path,
-                "monitored": monitor is not MonitorType.none,
-                "seasonFolder": season_folder,
-                "tags": tags if tags is not None else [],
-                "addOptions": {
-                    "monitor": monitor.value,
-                    "searchForMissingEpisodes": search_for_missing,
-                    "searchForCutoffUnmetEpisodes": False,
-                },
-            }
-        )
+        body.update({
+            "qualityProfileId": quality_profile_id,
+            "rootFolderPath": root_folder_path,
+            "monitored": monitor is not MonitorType.none,
+            "seasonFolder": season_folder,
+            "tags": tags if tags is not None else [],
+            "addOptions": {
+                "monitor": monitor.value,
+                "searchForMissingEpisodes": search_for_missing,
+                "searchForCutoffUnmetEpisodes": False,
+            },
+        })
         if series_type is not None:
             body["seriesType"] = series_type
         # A lookup result carries `id: 0`; leaving it in makes Sonarr read the POST as an edit of a row
         # that does not exist.
         body.pop("id", None)
 
-        payload: SeriesPayload = await self._request("POST", "series", json_body=body)
+        payload: SeriesPayload = await self._request("POST", self._library_resource, json_body=body)
         added: Series = Series(data=payload)
         self._series_cache[added.id] = added
-        LOGGER.info("<%s.%s> | Added | Title: %s | Id: %s", __class__.__name__, "add_series", added.title, added.id)
+        LOGGER.info("<%s.%s> | Added | Title: %s | Id: %s", type(self).__name__, "add_series", added.title, added.id)
         return added
 
     async def delete_series(self, series_id: int, *, delete_files: bool = False, add_exclusion: bool = False) -> None:
@@ -626,13 +661,13 @@ class SonarrAPI:
         """
         params: dict[str, str] = {
             "deleteFiles": str(delete_files).lower(),
-            "addImportListExclusion": str(add_exclusion).lower(),
+            self._delete_exclusion_param: str(add_exclusion).lower(),
         }
-        await self._request("DELETE", f"series/{series_id}", params=params)
+        await self._request("DELETE", f"{self._library_resource}/{series_id}", params=params)
         self._series_cache.pop(series_id, None)
         LOGGER.info(
             "<%s.%s> | Removed | Id: %s | Files deleted: %s",
-            __class__.__name__,
+            type(self).__name__,
             "delete_series",
             series_id,
             delete_files,
@@ -680,8 +715,8 @@ class SonarrAPI:
         params: dict[str, Any] = {
             "page": 1,
             "pageSize": page_size,
-            "includeSeries": str(include_series).lower(),
-            "includeUnknownSeriesItems": "false",
+            self._queue_include_param: str(include_series).lower(),
+            self._queue_unknown_param: "false",
         }
         payload: QueuePage = await self._request("GET", "queue", params=params)
         return [QueueRecord(data=entry) for entry in payload.get("records", [])]
@@ -760,12 +795,12 @@ class SonarrAPI:
 
     async def _on_event(self, name: SignalRMessage, action: SignalRAction, resource: dict[str, Any]) -> None:
         """Apply a hub message to the cache, then fan it out to the subscribers."""
-        if name is SignalRMessage.series:
+        if name is self._hub_library_message:
             self._apply_series(action=action, resource=resource)
-        elif name is SignalRMessage.episode_file and action is not SignalRAction.sync:
-            # An import changes a series' counts without sending a series message. Refetching the one
-            # series is a few KB; marking the whole library stale would cost megabytes per episode.
-            await self._refresh_series(series_id=resource.get("seriesId"))
+        elif name is self._hub_file_message and action is not SignalRAction.sync:
+            # An import changes counts without sending a library message. Refetching the one entry is a
+            # few KB; marking the whole library stale would cost megabytes per item.
+            await self._refresh_series(series_id=resource.get(self._hub_file_id_key))
 
         for callback in list(self._event_callbacks):
             try:
@@ -803,3 +838,121 @@ class SonarrAPI:
             # The series may have been deleted between the event and this read; the next full refresh
             # settles it either way, and a listener callback is no place to raise.
             LOGGER.debug("<%s.%s> | Refresh failed | Id: %s", __class__.__name__, "_refresh_series", series_id)
+
+
+class RadarrAPI(SonarrAPI):
+    """An async client for the Radarr v3 API, inheriting the shared *arr scaffolding from :class:`SonarrAPI`.
+
+    Radarr manages movies where Sonarr manages series; the API shape and the SignalR hub protocol are
+    identical, so everything below the resource name is reused. The library cache, the hub listener,
+    quality profiles, root folders, system status and commands all work through inheritance.
+
+    Use :meth:`library`, :meth:`lookup`, :meth:`find` and :meth:`get_series` as normal — they hit
+    ``/movie`` instead of ``/series`` because of the class-level ``_library_resource`` override.
+    Use :meth:`add_movie`, :meth:`search_movie` and :meth:`refresh_movie` instead of their
+    ``_series`` counterparts, which carry the wrong body shape and command names for Radarr.
+
+    .. note::
+        Call :meth:`connect` before use and :meth:`close` on teardown, or use the class as an async
+        context manager, which does both.
+
+    Attributes
+    ----------
+    base_url: :class:`str`
+        The instance root, without a trailing slash.
+    listener: :class:`Optional[SonarrSignalR]`
+        The hub listener, once :meth:`listen` has been called.
+
+    """
+
+    _default_port: ClassVar[int] = DEFAULT_RADARR_PORT
+    _library_resource: ClassVar[str] = "movie"
+    _queue_include_param: ClassVar[str] = "includeMovie"
+    _queue_unknown_param: ClassVar[str] = "includeUnknownMovieItems"
+    _delete_exclusion_param: ClassVar[str] = "addImportExclusion"
+    _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.movie
+    _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.movie_file
+    _hub_file_id_key: ClassVar[str] = "movieId"
+
+    def check_version(self, status: Optional[SystemStatus] = None) -> tuple[bool, list[Advisory]]:
+        """Radarr has its own versioning; the Sonarr advisory table does not apply.
+
+        The status is still cached for :attr:`_status` access, but no advisories are checked.
+        """
+        if status is not None:
+            self._status = status
+        return True, []
+
+    async def add_movie(
+        self,
+        movie: Series,
+        *,
+        quality_profile_id: int,
+        root_folder_path: str,
+        monitored: bool = True,
+        minimum_availability: str = "released",
+        search_for_movie: bool = True,
+        tags: Optional[list[int]] = None,
+    ) -> Series:
+        """Add a movie from a lookup result.
+
+        Sends the lookup payload back with the local settings written over it, matching the pattern
+        Radarr's own UI follows.
+
+        Parameters
+        ----------
+        movie: :class:`Series`
+            A result from :meth:`lookup`.
+        quality_profile_id: :class:`int`
+            From :meth:`quality_profiles`.
+        root_folder_path: :class:`str`
+            From :meth:`root_folders`.
+        monitored: :class:`bool`, optional
+            Whether the movie should be monitored on add, by default True.
+        minimum_availability: :class:`str`, optional
+            When Radarr considers the movie available, by default ``"released"``.
+            One of ``announced``, ``inCinemas``, ``released``.
+        search_for_movie: :class:`bool`, optional
+            Start searching as soon as it is added, by default True.
+        tags: :class:`Optional[list[int]]`, optional
+            Tag ids to apply, by default `None`.
+
+        Returns
+        -------
+        :class:`Series`
+            The created movie, now with a real id.
+
+        Raises
+        ------
+        SonarrValidationError
+            Radarr refused it — most often because it is already in the library.
+
+        """
+        body: dict[str, Any] = dict(movie.to_json())
+        body.update({
+            "qualityProfileId": quality_profile_id,
+            "rootFolderPath": root_folder_path,
+            "monitored": monitored,
+            "minimumAvailability": minimum_availability,
+            "tags": tags if tags is not None else [],
+            "addOptions": {
+                "searchForMovie": search_for_movie,
+            },
+        })
+        # A lookup result carries `id: 0`; leaving it in makes Radarr read the POST as an edit of a
+        # row that does not exist.
+        body.pop("id", None)
+
+        payload: SeriesPayload = await self._request("POST", self._library_resource, json_body=body)
+        added: Series = Series(data=payload)
+        self._series_cache[added.id] = added
+        LOGGER.info("<%s.%s> | Added | Title: %s | Id: %s", __class__.__name__, "add_movie", added.title, added.id)
+        return added
+
+    async def search_movie(self, movie_id: int) -> Command:
+        """Ask Radarr to search for a movie."""
+        return await self.send_command(CommandName.movies_search, movieIds=[movie_id])
+
+    async def refresh_movie(self, movie_id: int) -> Command:
+        """Ask Radarr to refresh a movie's metadata and rescan its folder."""
+        return await self.send_command(CommandName.refresh_movie, movieId=movie_id)

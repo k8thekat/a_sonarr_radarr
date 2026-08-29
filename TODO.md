@@ -10,8 +10,9 @@
   but not exposed as methods.
 - The hub carries `queue` messages, so a queue cache with the same invalidation as the library is
   possible; only `series` is applied in place today.
-- 🗨 Radarr is the same API with movies in place of series — `SonarrAPI` would subclass cleanly once
-  the shared request/cache parts are pulled into a base class.
+- ⭐ **DONE** `RadarrAPI(SonarrAPI)` — inherits shared request/cache/SignalR scaffolding; class-level
+  attributes swap the resource path, default port, hub messages and query params. Movie-specific
+  methods: `add_movie`, `search_movie`, `refresh_movie`. INI section: `[RADARR]`.
 
 **Packaging**
 - Not on PyPI yet; `Kuma_Kuma` consumes it as an editable install.

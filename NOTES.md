@@ -1,4 +1,4 @@
-# Commit Message Structure
+# CHANGELOG | COMMIT Message Structure
 - SYNC before commiting..
 
 ```

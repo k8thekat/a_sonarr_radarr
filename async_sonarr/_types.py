@@ -27,6 +27,7 @@ __all__ = (
     "AlternateTitle",
     "CommandPayload",
     "DiskSpacePayload",
+    "ErrorPayload",
     "HealthPayload",
     "ImagePayload",
     "LanguagePayload",
@@ -45,6 +46,12 @@ __all__ = (
     "SystemStatusPayload",
     "ValidationFailure",
 )
+
+
+class ErrorPayload(TypedDict, total=False):
+    """The body from a non-validation error response; Sonarr wraps a reason in a ``message`` key."""
+
+    message: str
 
 
 class ValidationFailure(TypedDict):

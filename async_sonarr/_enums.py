@@ -89,12 +89,19 @@ class CoverType(StrEnum):
 class CommandName(StrEnum):
     """Names accepted by `POST /api/v3/command`; only the ones this wrapper triggers are listed."""
 
+    # Sonarr
     series_search = "SeriesSearch"
     season_search = "SeasonSearch"
     episode_search = "EpisodeSearch"
     refresh_series = "RefreshSeries"
     rescan_series = "RescanSeries"
     missing_episode_search = "MissingEpisodeSearch"
+
+    # Radarr
+    movies_search = "MoviesSearch"
+    refresh_movie = "RefreshMovie"
+    rescan_movie = "RescanMovie"
+    missing_movies_search = "MissingMoviesSearch"
 
 
 class SignalRMessageType(IntEnum):
@@ -123,6 +130,8 @@ class SignalRMessage(StrEnum):
     series = "series"
     episode = "episode"
     episode_file = "episodefile"
+    movie = "movie"
+    movie_file = "moviefile"
     queue = "queue"
     queue_details = "queue/details"
     queue_status = "queue/status"

@@ -23,6 +23,7 @@ from async_sonarr import (
     CommandName,
     MonitorType,
     QualityProfile,
+    RadarrAPI,
     RootFolder,
     Series,
     SonarrAPI,
@@ -34,16 +35,24 @@ local_data_path: Path = Path(__file__).parent.joinpath("")
 response_path: Path = Path(__file__).parent.joinpath("_responses")
 LOGGER: logging.Logger = logging.getLogger(__name__)
 
-# `local.ini` is git ignored; a `[SONARR]` section with `url`, `api_key` and an optional `url_base`.
+# `local.ini` is git ignored; `[SONARR]` and `[RADARR]` sections with `url`, `api_key` and an
+# optional `url_base`.
 CONFIG_PATH: Path = Path(__file__).parent.joinpath("local.ini")
 
 
-def ini_load() -> tuple[str, str, str]:
-    """Reads the instance URL, API key and optional URL base out of `local.ini`."""
+def ini_load(section: str = "SONARR") -> tuple[str, str, str]:
+    """Reads the instance URL, API key and optional URL base out of `local.ini`.
+
+    Parameters
+    ----------
+    section: :class:`str`
+        The INI section to read from, by default ``"SONARR"``.
+
+    """
     parser = ConfigParser()
     parser.read(CONFIG_PATH)
-    section = parser["SONARR"]
-    return section["url"], section["api_key"], section.get("url_base", "")
+    data = parser[section]
+    return data["url"], data["api_key"], data.get("url_base", "")
 
 
 async def local_test() -> None:
@@ -63,6 +72,18 @@ async def local_test() -> None:
         print(len(library), "series")
         for series in library[:5]:
             print(series.id, series, to_size(series.size_on_disk))
+
+
+async def radarr_test() -> None:
+    url, api_key, url_base = ini_load(section="RADARR")
+    async with RadarrAPI(base_url=url, api_key=api_key, url_base=url_base) as radarr:
+        status: SystemStatus = await radarr.connect()
+        print(status.app_name, status.version, status.branch)
+
+        library: list[Series] = await radarr.library()
+        print(len(library), "movies")
+        for movie in library[:5]:
+            print(movie.id, movie, to_size(movie.size_on_disk))
 
 
 async def build() -> None:
@@ -127,6 +148,7 @@ class LogHandler:
 
 class Launcher(Namespace):
     local: bool
+    radarr: bool
     build: bool
     info: bool
     debug: bool
@@ -135,6 +157,7 @@ class Launcher(Namespace):
 
 _parser = argparse.ArgumentParser(description="Local arg parse for Python Package development")
 _parser.add_argument("-local", help="Run our local_test() function", default=False, required=False, action="store_true")
+_parser.add_argument("-radarr", help="Run our radarr_test() function", default=False, required=False, action="store_true")
 _parser.add_argument("-build", help="Run our build() function", default=False, required=False, action="store_true")
 # uv sync -n --upgrade-package foo
 _parser.add_argument("--upgrade", help="Run `uv sync -n --upgrade-package package_name`")
@@ -162,6 +185,12 @@ if _parsed_args.local:
     LOGGER.info("Running local_test()...")
     with contextlib.suppress(KeyboardInterrupt, RuntimeError, asyncio.CancelledError):
         asyncio.run(local_test())
+    LOGGER.info("Completed in %s seconds...", format(time() - stime, ".3f"))
+
+if _parsed_args.radarr:
+    LOGGER.info("Running radarr_test()...")
+    with contextlib.suppress(KeyboardInterrupt, RuntimeError, asyncio.CancelledError):
+        asyncio.run(radarr_test())
     LOGGER.info("Completed in %s seconds...", format(time() - stime, ".3f"))
 
 if _parsed_args.build:
