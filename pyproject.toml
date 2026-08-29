@@ -1,9 +1,9 @@
 [project]
-name = "async_sonarr"
+name = "a_sonarr_radarr"
 dynamic = ["version"]
 authors = [{ name = "k8thekat", email = "Cadwalladerkatelynn@gmail.com" }]
 readme = { file = "README.md", content-type = "text/markdown" }
-description = "An asynchronous Python wrapper for the Sonarr v3 API, with a SignalR backed library cache."
+description = "An asynchronous Python wrapper for the Sonarr and Radarr v3 APIs, with a SignalR backed library cache."
 requires-python = ">=3.12.0"
 license = { file = "LICENSE" }
 classifiers = [
@@ -20,13 +20,13 @@ classifiers = [
     "Topic :: Utilities",
     "Typing :: Typed",
 ]
-keywords = ["sonarr", "async", "aiohttp", "signalr"]
+keywords = ["sonarr", "radarr", "async", "aiohttp", "signalr"]
 dependencies = [
     "aiohttp>=3.12.13",
 ]
 
 [project.urls]
-GitHub = "https://github.com/k8thekat/async_sonarr"
+GitHub = "https://github.com/k8thekat/a_sonarr_radarr"
 
 
 [tool.ruff]
@@ -102,11 +102,11 @@ useLibraryCodeForTypes = true
 reportIncompatibleMethodOverride = false
 
 [tool.setuptools]
-packages = ["async_sonarr"]
+packages = ["a_sonarr_radarr", "ason_radrr"]
 include-package-data = true
 
 [tool.setuptools.dynamic]
-version = { attr = "async_sonarr.__version__" }
+version = { attr = "a_sonarr_radarr.__version__" }
 
 [build-system]
 requires = ["setuptools>=61.0"]

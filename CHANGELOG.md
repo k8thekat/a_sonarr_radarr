@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## Renamed package from `async_sonarr` to `a_sonarr_radarr`
+
+# a_sonarr_radarr/
+- Renamed package directory from `async_sonarr` to `a_sonarr_radarr`
+- Updated license headers in all modules
+- Updated `__title__` and `__credits__` metadata
+
+# ason_radrr/
+- Created shorthand import alias package
+    - `from ason_radrr import SonarrAPI, RadarrAPI` re-exports the full public surface
+
+# pyproject.toml
+- Project name, description, keywords, URL, setuptools packages and version attr updated
+- `ason_radrr` added to setuptools packages list
+
+# local.py
+- Import changed from `async_sonarr` to `a_sonarr_radarr`
+
 ## `ResponseDataAlias` and `_ErrorBody` type aliases
 
 # __init__.py

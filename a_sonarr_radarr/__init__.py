@@ -1,30 +1,30 @@
 """Copyright (C) 2021-2026 Katelynn Cadwallader.
 
-This file is part of Sonarr API Wrapper.
+This file is part of a_sonarr_radarr.
 
-Sonarr API wrapper is free software; you can redistribute it and/or modify
+a_sonarr_radarr is free software; you can redistribute it and/or modify
 it under the terms of the GNU General Public License as published by
 the Free Software Foundation; either version 3, or (at your option)
 any later version.
 
-Sonarr API wrapper is distributed in the hope that it will be useful, but WITHOUT
+a_sonarr_radarr is distributed in the hope that it will be useful, but WITHOUT
 ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
 or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU General Public
 License for more details.
 
 You should have received a copy of the GNU General Public License
-along with Sonarr API wrapper; see the file COPYING.  If not, write to the Free
+along with a_sonarr_radarr; see the file COPYING.  If not, write to the Free
 Software Foundation, 51 Franklin Street - Fifth Floor, Boston, MA
 02110-1301, USA.
 """
 
 from __future__ import annotations
 
-__title__ = "Sonarr API wrapper"
+__title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
 __version__ = "1.0.0-dev"
-__credits__ = "The Sonarr team"
+__credits__ = "The Sonarr and Radarr teams"
 
 import asyncio
 import logging

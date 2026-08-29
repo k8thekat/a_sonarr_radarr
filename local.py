@@ -18,7 +18,7 @@ from typing import Any, ClassVar, Optional
 
 import aiohttp
 
-from async_sonarr import (
+from a_sonarr_radarr import (
     Advisory,
     CommandName,
     MonitorType,
