@@ -7,7 +7,6 @@ on:
 jobs:
   build:
     permissions:
-      id-token: write
       contents: write
     runs-on: ubuntu-latest
     steps:
@@ -21,4 +20,4 @@ jobs:
         uses: actions/setup-python@v5.2.0
         with:
           python-version: '3.12'
-      - run: python ~/work/async_sonarr/async_sonarr/.github/scripts/gen_changelog.py $$ 
+      - run: python .github/scripts/gen_changelog.py

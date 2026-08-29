@@ -1,4 +1,4 @@
-# CHANGELOG | COMMIT Message Structure
+# CHANGELOG | COMMIT Message Structure **DONT FORGET VERSION BUMPING**
 - SYNC before commiting..
 
 ```
@@ -34,3 +34,20 @@ move was the directory unchanged plus this scaffolding.
   separator, not the older ASP.NET one.
 - `add_series` posts the lookup result back with local settings written over it — the same thing
   Sonarr's own UI does.
+
+# `Series` model shared with Radarr
+
+`RadarrAPI` inherits from `SonarrAPI` and overrides class variables (`_library_resource`, port,
+SignalR hub messages). The data model is the same `Series` class. Several properties do not map
+correctly to Radarr movie payloads:
+
+- `Series.episode_file_count` parses `statistics.episodeFileCount`, which does not exist in a Radarr
+  response. It will always be 0.
+- `Series.web_url()` hardcodes `/series/{slug}`. Movies need `/movie/{slug}`.
+- `Series.tvdb_url` links to TVDB. Radarr movies use TMDB via `_raw["tmdbId"]`.
+- `Series.network` is `None` for movies. The studio is at `_raw["studio"]`.
+- Radarr movie statuses (`released`, `inCinemas`, `announced`, `deleted`, `tba`) differ from the
+  `SeriesStatus` enum. `Series._coerce()` returns raw strings for unknown values, which works.
+
+`Kuma_Kuma`'s cog works around these with helpers (`movie_has_file()`, `movie_web_url()`,
+`movie_tmdb_url()`, `movie_studio()`, `MOVIE_STATUS_DISPLAY`) rather than patching the library.
