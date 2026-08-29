@@ -102,7 +102,7 @@ useLibraryCodeForTypes = true
 reportIncompatibleMethodOverride = false
 
 [tool.setuptools]
-packages = ["a_sonarr_radarr", "ason_radrr"]
+packages = ["a_sonarr_radarr", "asr"]
 include-package-data = true
 
 [tool.setuptools.dynamic]

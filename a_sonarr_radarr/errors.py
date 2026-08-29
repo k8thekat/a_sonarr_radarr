@@ -34,7 +34,7 @@ __all__ = (
     "SonarrValidationError",
 )
 
-LOGGER = logging.getLogger("sonarr.errors")
+LOGGER = logging.getLogger(__name__)
 
 
 class SonarrError(Exception):

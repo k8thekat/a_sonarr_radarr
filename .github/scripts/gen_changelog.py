@@ -6,9 +6,9 @@ import re
 
 # Unique information for the project.
 user = "k8thekat"
-project: str = "GarlandToolsAPI_wrapper"
-project_dir: pathlib.Path = pathlib.Path().joinpath("async_garlandtools")
-project_branch: str = "development"
+project: str = "a_sonarr_radarr"
+project_dir: pathlib.Path = pathlib.Path().joinpath("a_sonarr_radarr")
+project_branch: str = "main"
 repo_url = f"https://github.com/k8thekat/{project}"
 
 # New Repos only.
@@ -17,7 +17,7 @@ _flag: bool = False
 
 # Grab Version from __init__.py
 version = ""
-with Path().parent.parent.parent.parent.joinpath("async_garlandtools/__init__.py").open() as file:
+with Path().parent.parent.parent.parent.joinpath("a_sonarr_radarr/__init__.py").open() as file:
     version = re.search(r'^__version__\s*=\s*[\'"]([^\'"]*)[\'"]', file.read(), re.MULTILINE).group(1)  # type:ignore
 
 if not version:

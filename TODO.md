@@ -16,6 +16,6 @@
 
 **Packaging**
 - Not on PyPI yet; `Kuma_Kuma` consumes it as an editable install.
-- `dist/` and the release workflow are copied from `GarlandToolsAPI_wrapper` and have never run here.
+- `gen_changelog.py` was adapted from `GarlandToolsAPI_wrapper` but the release workflow has never run here.
 - 🗨 `aiohttp_client_cache` is detected by duck typing rather than imported, so it stays out of
   `dependencies`. Revisit if a real cache integration is wanted.

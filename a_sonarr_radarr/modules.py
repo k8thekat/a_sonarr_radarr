@@ -67,7 +67,7 @@ __all__ = (
     "to_size",
 )
 
-LOGGER = logging.getLogger("sonarr.modules")
+LOGGER = logging.getLogger(__name__)
 
 # Sonarr reports every size in bytes, including a 130GB series, so a plain int is unreadable anywhere
 # it is shown to a person.

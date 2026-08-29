@@ -1,5 +1,38 @@
 # CHANGELOG
 
+## Post-rename cleanup and consistency pass
+
+# sample.py
+- Fixed imports from old `async_sonarr` package name to `a_sonarr_radarr`
+
+# README.md
+- Rewritten to reflect `a_sonarr_radarr` name and Radarr support
+    - Added Radarr usage section with `RadarrAPI` example
+    - Updated install line and all code examples
+    - Credits both Sonarr and Radarr teams
+
+# .github/scripts/gen_changelog.py
+- Updated hardcoded project name and directory from `GarlandToolsAPI_wrapper`/`async_garlandtools` to `a_sonarr_radarr`
+- Updated project branch from `development` to `main`
+
+# a_sonarr_radarr/__init__.py
+- Changed `__class__.__name__` to `type(self).__name__` in 8 log calls on inherited methods
+    - `RadarrAPI` now logs as `RadarrAPI` instead of `SonarrAPI`
+
+# a_sonarr_radarr/modules.py, errors.py, signalr.py, advisories.py
+- Logger names changed from hardcoded `"sonarr.*"` to `__name__`
+    - Now resolves to `a_sonarr_radarr.modules` etc. matching the actual package name
+
+# ason_radrr/ → asr/
+- Renamed shorthand alias package from `ason_radrr` to `asr`
+
+# pyproject.toml
+- Updated setuptools packages list from `ason_radrr` to `asr`
+
+# .gitignore
+- Added `*.egg-info/` and `_responses/`
+- Removed stale `async_sonarr.egg-info/` from tracked files
+
 ## Renamed package from `async_sonarr` to `a_sonarr_radarr`
 
 # a_sonarr_radarr/

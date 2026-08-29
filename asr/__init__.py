@@ -19,7 +19,7 @@ Software Foundation, 51 Franklin Street - Fifth Floor, Boston, MA
 """
 
 # Shorthand import alias for `a_sonarr_radarr`.
-# ``from ason_radrr import SonarrAPI, RadarrAPI`` is identical to
+# ``from asr import SonarrAPI, RadarrAPI`` is identical to
 # ``from a_sonarr_radarr import SonarrAPI, RadarrAPI``.
 
 from a_sonarr_radarr import *

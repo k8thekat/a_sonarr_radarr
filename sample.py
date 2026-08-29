@@ -4,10 +4,10 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
-from async_sonarr import Advisory, MonitorType, QualityProfile, RootFolder, Series, SonarrAPI, SystemStatus
+from a_sonarr_radarr import Advisory, MonitorType, QualityProfile, RootFolder, Series, SonarrAPI, SystemStatus
 
 if TYPE_CHECKING:
-    from async_sonarr import SignalRAction, SignalRMessage
+    from a_sonarr_radarr import SignalRAction, SignalRMessage
 
 LOGGER: logging.Logger = logging.getLogger(__name__)
 BASE_URL = "http://localhost:8989"

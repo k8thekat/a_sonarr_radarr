@@ -145,6 +145,7 @@ DEFAULT_TIMEOUT: float = 30.0
 # front of it would only serve a stale library that nothing can invalidate.
 _DO_NOT_CACHE: int = 0
 
+
 class SonarrAPI:
     """An async client for the Sonarr v3 API, with a library cache the SignalR hub keeps honest.
 
@@ -259,7 +260,7 @@ class SonarrAPI:
             self._session = aiohttp.ClientSession()
             self._owns_session = True
             self._cache_aware = False
-            LOGGER.debug("<%s.%s> | Created a local session", __class__.__name__, "session")
+            LOGGER.debug("<%s.%s> | Created a local session", type(self).__name__, "session")
         return self._session
 
     @property
@@ -286,7 +287,7 @@ class SonarrAPI:
         status: SystemStatus = await self.system_status()
         LOGGER.info(
             "<%s.%s> | Connected | Instance: %s | Version: %s | Docker: %s",
-            __class__.__name__,
+            type(self).__name__,
             "connect",
             status.instance_name,
             status.version,
@@ -341,7 +342,7 @@ class SonarrAPI:
             self.listener = None
         if self._owns_session and self._session is not None and not self._session.closed:
             await self._session.close()
-        LOGGER.debug("<%s.%s> | Closed", __class__.__name__, "close")
+        LOGGER.debug("<%s.%s> | Closed", type(self).__name__, "close")
 
     # ---------------------------------------------------------------------------
     # Requests
@@ -619,18 +620,20 @@ class SonarrAPI:
 
         """
         body: dict[str, Any] = dict(series.to_json())
-        body.update({
-            "qualityProfileId": quality_profile_id,
-            "rootFolderPath": root_folder_path,
-            "monitored": monitor is not MonitorType.none,
-            "seasonFolder": season_folder,
-            "tags": tags if tags is not None else [],
-            "addOptions": {
-                "monitor": monitor.value,
-                "searchForMissingEpisodes": search_for_missing,
-                "searchForCutoffUnmetEpisodes": False,
-            },
-        })
+        body.update(
+            {
+                "qualityProfileId": quality_profile_id,
+                "rootFolderPath": root_folder_path,
+                "monitored": monitor is not MonitorType.none,
+                "seasonFolder": season_folder,
+                "tags": tags if tags is not None else [],
+                "addOptions": {
+                    "monitor": monitor.value,
+                    "searchForMissingEpisodes": search_for_missing,
+                    "searchForCutoffUnmetEpisodes": False,
+                },
+            }
+        )
         if series_type is not None:
             body["seriesType"] = series_type
         # A lookup result carries `id: 0`; leaving it in makes Sonarr read the POST as an edit of a row
@@ -739,7 +742,7 @@ class SonarrAPI:
         """
         body: dict[str, Any] = {"name": name.value, **fields}
         payload: CommandPayload = await self._request("POST", "command", json_body=body)
-        LOGGER.info("<%s.%s> | Queued | Command: %s | Fields: %s", __class__.__name__, "send_command", name.value, fields)
+        LOGGER.info("<%s.%s> | Queued | Command: %s | Fields: %s", type(self).__name__, "send_command", name.value, fields)
         return Command(data=payload)
 
     async def search_series(self, series_id: int) -> Command:
@@ -808,7 +811,7 @@ class SonarrAPI:
             except asyncio.CancelledError:
                 raise
             except Exception:
-                LOGGER.exception("<%s.%s> | Subscriber raised | Name: %s", __class__.__name__, "_on_event", name)
+                LOGGER.exception("<%s.%s> | Subscriber raised | Name: %s", type(self).__name__, "_on_event", name)
 
     def _apply_series(self, action: SignalRAction, resource: dict[str, Any]) -> None:
         """Update the library cache from a `series` hub message."""
@@ -820,12 +823,12 @@ class SonarrAPI:
         series_id: int = resource.get("id", 0)
         if action is SignalRAction.deleted:
             self._series_cache.pop(series_id, None)
-            LOGGER.debug("<%s.%s> | Cache drop | Id: %s", __class__.__name__, "_apply_series", series_id)
+            LOGGER.debug("<%s.%s> | Cache drop | Id: %s", type(self).__name__, "_apply_series", series_id)
             return
 
         series: Series = Series(data=resource)  # type: ignore[arg-type] # the hub sends a whole SeriesPayload
         self._series_cache[series.id] = series
-        LOGGER.debug("<%s.%s> | Cache update | Title: %s | Action: %s", __class__.__name__, "_apply_series", series.title, action)
+        LOGGER.debug("<%s.%s> | Cache update | Title: %s | Action: %s", type(self).__name__, "_apply_series", series.title, action)
 
     async def _refresh_series(self, series_id: Optional[int]) -> None:
         """Re-read one series into the cache, or mark the library stale when the id is unknown."""
@@ -837,7 +840,7 @@ class SonarrAPI:
         except SonarrError:
             # The series may have been deleted between the event and this read; the next full refresh
             # settles it either way, and a listener callback is no place to raise.
-            LOGGER.debug("<%s.%s> | Refresh failed | Id: %s", __class__.__name__, "_refresh_series", series_id)
+            LOGGER.debug("<%s.%s> | Refresh failed | Id: %s", type(self).__name__, "_refresh_series", series_id)
 
 
 class RadarrAPI(SonarrAPI):
@@ -929,16 +932,18 @@ class RadarrAPI(SonarrAPI):
 
         """
         body: dict[str, Any] = dict(movie.to_json())
-        body.update({
-            "qualityProfileId": quality_profile_id,
-            "rootFolderPath": root_folder_path,
-            "monitored": monitored,
-            "minimumAvailability": minimum_availability,
-            "tags": tags if tags is not None else [],
-            "addOptions": {
-                "searchForMovie": search_for_movie,
-            },
-        })
+        body.update(
+            {
+                "qualityProfileId": quality_profile_id,
+                "rootFolderPath": root_folder_path,
+                "monitored": monitored,
+                "minimumAvailability": minimum_availability,
+                "tags": tags if tags is not None else [],
+                "addOptions": {
+                    "searchForMovie": search_for_movie,
+                },
+            }
+        )
         # A lookup result carries `id: 0`; leaving it in makes Radarr read the POST as an edit of a
         # row that does not exist.
         body.pop("id", None)

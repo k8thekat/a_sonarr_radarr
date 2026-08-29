@@ -34,7 +34,7 @@ __all__ = (
     "verdict",
 )
 
-LOGGER = logging.getLogger("sonarr.advisories")
+LOGGER = logging.getLogger(__name__)
 
 # Sonarr versions are four part, `4.0.17.2952`, and the build is the meaningful digit — the three
 # advisory fixes below all landed as build bumps inside the same 4.0 line.
@@ -188,8 +188,8 @@ MINIMUM_SAFE: Version = max(advisory.fixed_in for advisory in ADVISORIES)
 # `CVE-2025-13131` has no fixed build at all — the vendor deferred it to v5 — and `CVE-2024-45247`
 # was never given a public fixed version to compare against.
 UNCHECKED: tuple[str, ...] = (
-    "CVE-2025-13131 — permissions on the Windows service binary allow local privilege escalation; "
-    "the vendor rates it low and deferred the fix to v5, so no build number clears it.",
+    ("CVE-2025-13131 — permissions on the Windows service binary allow local privilege escalation; "
+    "the vendor rates it low and deferred the fix to v5, so no build number clears it."),
     "CVE-2024-45247 — open redirect, 6.1 Medium; patched, but with no published fixed build to test.",
 )
 

@@ -39,7 +39,7 @@ if TYPE_CHECKING:
 
 __all__ = ("SonarrSignalR",)
 
-LOGGER = logging.getLogger("sonarr.signalr")
+LOGGER = logging.getLogger(__name__)
 
 # SignalR frames a JSON payload by terminating it with an ASCII record separator rather than by
 # length, so a single websocket message can carry several frames and must be split before decoding.
