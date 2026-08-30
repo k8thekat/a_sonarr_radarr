@@ -138,6 +138,7 @@ cache/
 
 # Project specific
 *logs
+*local_data/
 *.egg-info/
 _responses/
 # Local development config; holds the instance URL and API key.

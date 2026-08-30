@@ -1,5 +1,58 @@
 # CHANGELOG
 
+## SignalR generalised, backoff, template sync — v1.1.0-dev
+
+# signalr.py
+- Extracted `SignalRClient` base class from `SonarrSignalR` for the shared *arr SignalR transport
+    - `_service_name` class variable drives task names, log lines and error messages
+    - `__class__.__name__` → `type(self).__name__` in all log calls so subclass names resolve correctly
+- Added `SonarrSignalR(SignalRClient)` and `RadarrSignalR(SignalRClient)` wrappers
+    - Set `_service_name` to `"Sonarr"` / `"Radarr"` respectively
+- Replaced manual `RECONNECT_BASE` constant with `ExponentialBackoff(base=2)`
+    - Delays now include jitter instead of fixed doublings
+    - Exponent auto-resets after a long stable connection (`base * 2^11` seconds)
+    - `RECONNECT_CEILING` still caps the maximum delay at 120s
+
+# __init__.py
+- Added `_signalr_class` class attribute to `SonarrAPI` (`SonarrSignalR`) and `RadarrAPI` (`RadarrSignalR`)
+- `listen()` now uses `self._signalr_class(...)` instead of hardcoded `SonarrSignalR(...)`
+- `listener` attribute typed as `Optional[SignalRClient]` on the base, `Optional[RadarrSignalR]` in docs
+
+# backoff.py
+- Added `ExponentialBackoff` class (MIT, from Rapptz)
+    - Generic over `Literal[True]`/`Literal[False]` to type-narrow `delay()` return
+
+# local.py
+- Synced with `Python_Template/local.py` structure
+    - Added `Local` class with `request()`, `write_data_to_file()`, `load_data_from_file()`, `ini_load()`, `flatten()`, `time_validation()`, `type_builder()`
+    - Added `SQLHandler` class for generic `asqlite` operations
+    - Added `DumpParameters`, `WriteDataParametersPartial`, `WriteDataParameters` TypedDicts
+    - `LogHandler` expanded with `sentry` placeholder, `code_formats`, `default_code_format`
+- `subprocess.run` in `--upgrade` uses a list instead of a shell string
+- `_parsed_args` uses explicit `Launcher()` namespace
+- Constants renamed: `local_data_path` → `LOCAL_DATA_PATH`, `response_path` → `RESPONSE_PATH`
+
+# .github/scripts/gen_changelog.py
+- Version line parsing made robust: searches for the first `# Version -` line instead of assuming line 0
+    - Falls back to `0.0.0` when no version header is found
+
+# numpy_template/docstring_attrs.py
+- New script: scans Python classes for attributes and inserts/updates NumPy-style Attributes sections
+    - Supports `--write`, `--class`, `--line`, `--include-private` flags
+
+# .vscode/tasks.json
+- Added VSCode tasks for docstring attribute generation (write and preview)
+
+# pyproject.toml
+- Added ruff ignores: `RUF003`, `SLF001`, `TRY400`
+- Added `asqlite` to dev dependency group
+
+# .gitignore
+- Added `*local_data/`
+
+# TODO.md
+- Removed stale items: branch/gen_changelog note, completed RadarrAPI task, outdated packaging note
+
 ## Post-rename cleanup and consistency pass
 
 # sample.py

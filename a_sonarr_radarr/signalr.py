@@ -24,10 +24,11 @@ import asyncio
 import contextlib
 import json
 import logging
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 import aiohttp
 
+from .backoff import ExponentialBackoff
 from ._enums import SignalRAction, SignalRMessage, SignalRMessageType
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ if TYPE_CHECKING:
 
     SignalRCallback = Callable[[SignalRMessage, SignalRAction, dict[str, Any]], Awaitable[None]]
 
-__all__ = ("SonarrSignalR",)
+__all__ = ("RadarrSignalR", "SignalRClient", "SonarrSignalR")
 
 LOGGER = logging.getLogger(__name__)
 
@@ -49,27 +50,25 @@ RECORD_SEPARATOR = "\x1e"
 # default, so the keepalive has to be comfortably under half of that.
 PING_INTERVAL: float = 12.0
 
-# A restarted Sonarr refuses connections for a few seconds; a reverse proxy that is down can refuse
-# them for a lot longer, hence a ceiling rather than a retry count.
-RECONNECT_BASE: float = 2.0
+# A restarted *arr instance refuses connections for a few seconds; a reverse proxy that is down can
+# refuse them for a lot longer, hence a ceiling rather than a retry count.
 RECONNECT_CEILING: float = 120.0
 
 
-class SonarrSignalR:
-    """A listener for Sonarr's SignalR hub, so the library does not have to be polled.
+class SignalRClient:
+    """A listener for an *arr application's ASP.NET Core SignalR hub.
 
-    Sonarr pushes a `receiveMessage` invocation for every change it makes — a grabbed episode, a
-    finished import, an edited series — and the resource travels with it. That makes a cache that
-    subscribes here correct without a refresh, which is the whole reason to prefer it to an interval.
-
-    .. note::
-        Sonarr's hub is ASP.NET Core SignalR, so connecting is two steps: negotiate over HTTP for a
-        connection token, then open the websocket with that token and send a protocol handshake.
+    Both Sonarr and Radarr (and the wider *arr family) use the same SignalR protocol — negotiate
+    over HTTP for a connection token, open the websocket with that token, send a JSON protocol
+    handshake, then read ``receiveMessage`` invocations indefinitely. This base class handles all
+    of that; subclasses (:class:`SonarrSignalR`, :class:`RadarrSignalR`) set :attr:`_service_name`
+    so logs and error messages identify which instance is talking.
 
     .. warning::
-        The API key is passed as `access_token` in the query string, because that is the only place
-        Sonarr's own frontend can put it and therefore the only place the hub reads it from. Anything
-        logging these URLs verbatim would leak the key; :meth:`_safe_url` exists for that reason.
+        The API key is passed as ``access_token`` in the query string, because that is the only
+        place the *arr frontend can put it and therefore the only place the hub reads it from.
+        Anything logging these URLs verbatim would leak the key; :meth:`_safe_url` exists for
+        that reason.
 
     Attributes
     ----------
@@ -77,6 +76,9 @@ class SonarrSignalR:
         Whether the websocket is currently open and past its handshake.
 
     """
+
+    # Subclasses override this so logs and error messages name the right service.
+    _service_name: ClassVar[str] = "SignalR"
 
     def __init__(
         self,
@@ -92,15 +94,15 @@ class SonarrSignalR:
         Parameters
         ----------
         base_url: :class:`str`
-            The instance root, eg `http://localhost:8989`.
+            The instance root, eg ``http://localhost:8989``.
         api_key: :class:`str`
-            The Sonarr API key.
+            The API key for the *arr instance.
         session: :class:`aiohttp.ClientSession`
             The session to negotiate and open the websocket on.
         callback: :class:`SignalRCallback`
             Awaited once per hub message, with the message name, the action and the raw resource.
         url_base: :class:`str`, optional
-            Sonarr's own URL base setting, when it is served under a sub-path, by default `""`.
+            The instance's own URL base setting, when it is served under a sub-path, by default ``""``.
 
         """
         self._base_url: str = base_url.rstrip("/")
@@ -120,7 +122,7 @@ class SonarrSignalR:
 
     @property
     def _hub_url(self) -> str:
-        """Returns the hub path, honouring Sonarr's URL base setting."""
+        """Returns the hub path, honouring the instance's URL base setting."""
         return f"{self._base_url}{self._url_base}/signalr/messages"
 
     def _safe_url(self, url: str) -> str:
@@ -132,8 +134,8 @@ class SonarrSignalR:
         if self._task is not None and not self._task.done():
             return
         self._closing = False
-        self._task = asyncio.create_task(self._run(), name="sonarr-signalr")
-        LOGGER.info("<%s.%s> | Listener started | Hub: %s", __class__.__name__, "start", self._safe_url(self._hub_url))
+        self._task = asyncio.create_task(self._run(), name=f"{self._service_name.lower()}-signalr")
+        LOGGER.info("<%s.%s> | Listener started | Hub: %s", type(self).__name__, "start", self._safe_url(self._hub_url))
 
     async def stop(self) -> None:
         """Close the connection and stop reconnecting.
@@ -150,16 +152,21 @@ class SonarrSignalR:
                 await self._task
         self._task = None
         self._connected = False
-        LOGGER.info("<%s.%s> | Listener stopped", __class__.__name__, "stop")
+        LOGGER.info("<%s.%s> | Listener stopped", type(self).__name__, "stop")
 
     async def _run(self) -> None:
-        """The reconnect loop; one iteration is one connection's whole life."""
+        """The reconnect loop; one iteration is one connection's whole life.
+
+        Uses :class:`ExponentialBackoff` to compute reconnect delays with jitter, capped at
+        ``RECONNECT_CEILING``. The backoff exponent auto-resets after a stable connection (no
+        ``delay()`` call for ``base * 2^11`` seconds), so a long-lived session that drops once
+        starts its retry curve from the bottom.
+        """
+        backoff = ExponentialBackoff(base=2)
         attempt: int = 0
         while not self._closing:
             try:
                 await self._connect()
-                # A clean return means the socket closed on us rather than failing, so the next attempt
-                # starts from the bottom of the backoff again.
                 attempt = 0
             except asyncio.CancelledError:
                 raise
@@ -167,7 +174,7 @@ class SonarrSignalR:
                 attempt += 1
                 LOGGER.warning(
                     "<%s.%s> | Connection failed | Attempt: %s | Error: %s",
-                    __class__.__name__,
+                    type(self).__name__,
                     "_run",
                     attempt,
                     error,
@@ -177,8 +184,8 @@ class SonarrSignalR:
 
             if self._closing:
                 break
-            delay: float = min(RECONNECT_BASE * (2 ** min(attempt, 6)), RECONNECT_CEILING)
-            LOGGER.debug("<%s.%s> | Reconnecting | Delay: %.1fs", __class__.__name__, "_run", delay)
+            delay: float = min(backoff.delay(), RECONNECT_CEILING)
+            LOGGER.debug("<%s.%s> | Reconnecting | Delay: %.1fs", type(self).__name__, "_run", delay)
             await asyncio.sleep(delay)
 
     async def _negotiate(self) -> str:
@@ -187,7 +194,7 @@ class SonarrSignalR:
         Returns
         -------
         :class:`str`
-            The `connectionToken`, which the websocket URL wants as `id`.
+            The ``connectionToken``, which the websocket URL wants as ``id``.
 
         Raises
         ------
@@ -199,7 +206,7 @@ class SonarrSignalR:
         params: dict[str, str] = {"access_token": self._api_key, "negotiateVersion": "1"}
         async with self._session.post(url=url, params=params) as response:
             if response.status != 200:
-                msg = f"Sonarr refused the SignalR negotiation with a {response.status}."
+                msg = f"{self._service_name} refused the SignalR negotiation with a {response.status}."
                 raise ConnectionError(msg)
             payload: SignalRNegotiation = await response.json()
 
@@ -220,9 +227,11 @@ class SonarrSignalR:
             self._socket = socket
             await self._handshake(socket=socket)
             self._connected = True
-            LOGGER.info("<%s.%s> | Connected | Hub: %s", __class__.__name__, "_connect", self._safe_url(self._hub_url))
+            LOGGER.info("<%s.%s> | Connected | Hub: %s", type(self).__name__, "_connect", self._safe_url(self._hub_url))
 
-            keepalive: asyncio.Task[None] = asyncio.create_task(self._keepalive(socket=socket), name="sonarr-signalr-ping")
+            keepalive: asyncio.Task[None] = asyncio.create_task(
+                self._keepalive(socket=socket), name=f"{self._service_name.lower()}-signalr-ping"
+            )
             try:
                 await self._read(socket=socket)
             finally:
@@ -251,7 +260,7 @@ class SonarrSignalR:
         for frame in self._frames(payload=message.data):
             error: Optional[str] = frame.get("error")
             if error:
-                msg = f"Sonarr rejected the SignalR handshake. | Error: {error}"
+                msg = f"{self._service_name} rejected the SignalR handshake. | Error: {error}"
                 raise ConnectionError(msg)
             break
 
@@ -272,7 +281,7 @@ class SonarrSignalR:
                 for frame in self._frames(payload=message.data):
                     await self._dispatch(frame=frame)
             elif message.type in {aiohttp.WSMsgType.CLOSED, aiohttp.WSMsgType.CLOSING, aiohttp.WSMsgType.ERROR}:
-                LOGGER.debug("<%s.%s> | Socket closing | Type: %s", __class__.__name__, "_read", message.type.name)
+                LOGGER.debug("<%s.%s> | Socket closing | Type: %s", type(self).__name__, "_read", message.type.name)
                 return
 
     @staticmethod
@@ -288,15 +297,15 @@ class SonarrSignalR:
             try:
                 yield json.loads(chunk)
             except json.JSONDecodeError:
-                LOGGER.warning("<%s.%s> | Undecodable frame | Chunk: %.120s", "SonarrSignalR", "_frames", chunk)
+                LOGGER.warning("<%s.%s> | Undecodable frame | Chunk: %.120s", "SignalRClient", "_frames", chunk)
 
     async def _dispatch(self, frame: SignalRFrame) -> None:
-        """Unwrap a `receiveMessage` invocation and hand it to the callback."""
+        """Unwrap a ``receiveMessage`` invocation and hand it to the callback."""
         frame_type: int = frame.get("type", 0)
         if frame_type == SignalRMessageType.ping:
             return
         if frame_type == SignalRMessageType.close:
-            LOGGER.info("<%s.%s> | Hub closed the connection | Error: %s", __class__.__name__, "_dispatch", frame.get("error"))
+            LOGGER.info("<%s.%s> | Hub closed the connection | Error: %s", type(self).__name__, "_dispatch", frame.get("error"))
             return
         if frame_type != SignalRMessageType.invocation or frame.get("target") != "receiveMessage":
             return
@@ -314,7 +323,7 @@ class SonarrSignalR:
         try:
             name: SignalRMessage = SignalRMessage(raw_name)
         except ValueError:
-            LOGGER.debug("<%s.%s> | Unhandled hub message | Name: %s", __class__.__name__, "_handle", raw_name)
+            LOGGER.debug("<%s.%s> | Unhandled hub message | Name: %s", type(self).__name__, "_handle", raw_name)
             return
 
         try:
@@ -327,4 +336,16 @@ class SonarrSignalR:
         except asyncio.CancelledError:
             raise
         except Exception:
-            LOGGER.exception("<%s.%s> | Callback raised | Name: %s | Action: %s", __class__.__name__, "_handle", name, action)
+            LOGGER.exception("<%s.%s> | Callback raised | Name: %s | Action: %s", type(self).__name__, "_handle", name, action)
+
+
+class SonarrSignalR(SignalRClient):
+    """SignalR listener for a Sonarr instance."""
+
+    _service_name: ClassVar[str] = "Sonarr"
+
+
+class RadarrSignalR(SignalRClient):
+    """SignalR listener for a Radarr instance."""
+
+    _service_name: ClassVar[str] = "Radarr"

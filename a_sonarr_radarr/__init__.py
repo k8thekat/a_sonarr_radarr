@@ -23,7 +23,7 @@ from __future__ import annotations
 __title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
-__version__ = "1.0.0-dev"
+__version__ = "1.1.0-dev"
 __credits__ = "The Sonarr and Radarr teams"
 
 import asyncio
@@ -38,7 +38,7 @@ from ._enums import CommandName, MonitorType, SignalRAction, SignalRMessage
 from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, affecting, verdict
 from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
 from .modules import Command, DiskSpace, Health, QualityProfile, QueueRecord, RootFolder, Season, Series, SystemStatus, to_size
-from .signalr import SonarrSignalR
+from .signalr import RadarrSignalR, SignalRClient, SonarrSignalR
 
 if TYPE_CHECKING:
     import types
@@ -162,7 +162,7 @@ class SonarrAPI:
     ----------
     base_url: :class:`str`
         The instance root, without a trailing slash.
-    listener: :class:`Optional[SonarrSignalR]`
+    listener: :class:`Optional[SignalRClient]`
         The hub listener, once :meth:`listen` has been called.
 
     """
@@ -176,6 +176,7 @@ class SonarrAPI:
     _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.series
     _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.episode_file
     _hub_file_id_key: ClassVar[str] = "seriesId"
+    _signalr_class: ClassVar[type[SignalRClient]] = SonarrSignalR
 
     def __init__(
         self,
@@ -215,7 +216,7 @@ class SonarrAPI:
         # is worse than no cache at all. Detected rather than imported, so this stays dependency free.
         self._cache_aware: bool = hasattr(session, "disabled")
 
-        self.listener: Optional[SonarrSignalR] = None
+        self.listener: Optional[SignalRClient] = None
         self._event_callbacks: list[EventCallback] = []
         # Kept so `check_version` can answer without a request; refreshed by every `system_status` read.
         self._status: Optional[SystemStatus] = None
@@ -772,7 +773,7 @@ class SonarrAPI:
         if callback is not None:
             self.subscribe(callback=callback)
         if self.listener is None:
-            self.listener = SonarrSignalR(
+            self.listener = self._signalr_class(
                 base_url=self.base_url,
                 api_key=self._api_key,
                 session=self.session,
@@ -863,7 +864,7 @@ class RadarrAPI(SonarrAPI):
     ----------
     base_url: :class:`str`
         The instance root, without a trailing slash.
-    listener: :class:`Optional[SonarrSignalR]`
+    listener: :class:`Optional[RadarrSignalR]`
         The hub listener, once :meth:`listen` has been called.
 
     """
@@ -876,6 +877,7 @@ class RadarrAPI(SonarrAPI):
     _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.movie
     _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.movie_file
     _hub_file_id_key: ClassVar[str] = "movieId"
+    _signalr_class: ClassVar[type[SignalRClient]] = RadarrSignalR
 
     def check_version(self, status: Optional[SystemStatus] = None) -> tuple[bool, list[Advisory]]:
         """Radarr has its own versioning; the Sonarr advisory table does not apply.
