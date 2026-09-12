@@ -28,13 +28,13 @@ from typing import TYPE_CHECKING, Any, ClassVar, Optional
 
 import aiohttp
 
-from .backoff import ExponentialBackoff
 from ._enums import SignalRAction, SignalRMessage, SignalRMessageType
+from .backoff import ExponentialBackoff
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Iterator
 
-    from ._types import SignalRBody, SignalRFrame, SignalRNegotiation
+    from ._types import SignalRBody, SignalRFrame, SignalRMessageBody, SignalRNegotiation
 
     SignalRCallback = Callable[[SignalRMessage, SignalRAction, dict[str, Any]], Awaitable[None]]
 
@@ -58,7 +58,7 @@ RECONNECT_CEILING: float = 120.0
 class SignalRClient:
     """A listener for an *arr application's ASP.NET Core SignalR hub.
 
-    Both Sonarr and Radarr (and the wider *arr family) use the same SignalR protocol — negotiate
+    Both Sonarr and Radarr (and the wider *arr family) use the same SignalR protocol - negotiate
     over HTTP for a connection token, open the websocket with that token, send a JSON protocol
     handshake, then read ``receiveMessage`` invocations indefinitely. This base class handles all
     of that; subclasses (:class:`SonarrSignalR`, :class:`RadarrSignalR`) set :attr:`_service_name`
@@ -72,7 +72,7 @@ class SignalRClient:
 
     Attributes
     ----------
-    connected: :class:`bool`
+    connected : :class:`bool`
         Whether the websocket is currently open and past its handshake.
 
     """
@@ -93,15 +93,15 @@ class SignalRClient:
 
         Parameters
         ----------
-        base_url: :class:`str`
+        base_url : :class:`str`
             The instance root, eg ``http://localhost:8989``.
-        api_key: :class:`str`
+        api_key : :class:`str`
             The API key for the *arr instance.
-        session: :class:`aiohttp.ClientSession`
+        session : :class:`aiohttp.ClientSession`
             The session to negotiate and open the websocket on.
-        callback: :class:`SignalRCallback`
+        callback : :class:`SignalRCallback`
             Awaited once per hub message, with the message name, the action and the raw resource.
-        url_base: :class:`str`, optional
+        url_base : :class:`str`, optional
             The instance's own URL base setting, when it is served under a sub-path, by default ``""``.
 
         """
@@ -326,13 +326,15 @@ class SignalRClient:
             LOGGER.debug("<%s.%s> | Unhandled hub message | Name: %s", type(self).__name__, "_handle", raw_name)
             return
 
+        # Sonarr nests the action and resource under `body`; only `name` sits at the top level.
+        inner: SignalRMessageBody = body.get("body", {})
         try:
-            action: SignalRAction = SignalRAction(body.get("action", SignalRAction.sync.value))
+            action: SignalRAction = SignalRAction(inner.get("action", SignalRAction.sync.value))
         except ValueError:
             action = SignalRAction.sync
 
         try:
-            await self._callback(name, action, body.get("resource", {}))
+            await self._callback(name, action, inner.get("resource", {}))
         except asyncio.CancelledError:
             raise
         except Exception:

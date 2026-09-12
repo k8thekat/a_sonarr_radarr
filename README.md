@@ -2,19 +2,17 @@
 
 An asynchronous Python wrapper for the [Sonarr] and [Radarr] v3 APIs.
 
-__Notable Features__:
-- Response payloads are `TypedDict`s; the objects handed back are small dataclass-like wrappers over them.
-- Built on `aiohttp`, with support for borrowing an existing `aiohttp.ClientSession`.
-- A library cache the [SignalR] hub keeps honest — `GET /series` and `GET /movie` are un-paginated, so
-  a large library is several MB of JSON per call. Subscribing to the hub means an import, edit or delete
-  updates one entry in place rather than re-fetching everything.
-- `Enums` for the values Sonarr and Radarr expect as magic strings (`MonitorType`, `SeriesType`, `CommandName`).
-- Known-vulnerability advisories checked against the running Sonarr version; see [Advisories](#advisories).
-- Supports use as a context manager. See [Usage](#usage).
+## Key Features
 
----
-
-Special thanks to the [Sonarr] and [Radarr] teams for the APIs and for documenting them.
+- Pythonic API wrapper using `async` and `await`.
+- Response payloads are `TypedDict`s, and the objects you get back are small wrappers over them.
+- Built on `aiohttp`; you can hand it a session you already have or let it make its own.
+- A library cache the [SignalR] hub keeps up to date, so a big library is not re-fetched on every read.
+- Live events for adds, imports, upgrades, grabs and health warnings, with the actions normalised so
+  you can act on them directly. See [Live updates](#live-updates).
+- `Enum`s for the values Sonarr and Radarr expect as magic strings (`MonitorType`, `SeriesType`,
+  `CommandName`).
+- Known-vulnerability advisories checked against the running Sonarr version. See [Advisories](#advisories).
 
 ## Table of Contents
 
@@ -33,7 +31,7 @@ Special thanks to the [Sonarr] and [Radarr] teams for the APIs and for documenti
 
 ## Usage
 
-You need the instance URL and the API key from *Settings → General → Security*.
+You need the instance URL and the API key from *Settings -> General -> Security*.
 
 ### Sonarr
 
@@ -42,17 +40,17 @@ from a_sonarr_radarr import MonitorType, Series, SonarrAPI
 
 async def sonarr_sample() -> None:
     async with SonarrAPI(base_url="http://localhost:8989", api_key="…") as sonarr:
-        # Nothing is requested until something asks for data; `connect()` is the handshake.
+        # Nothing is requested until you ask for data; connect() does the first handshake.
         await sonarr.connect()
 
-        # The full library, cached and hub invalidated after the first call.
+        # The full library. Cached after the first call and kept current by the hub.
         library: list[Series] = await sonarr.library()
 
-        # `find` searches what you already have, `lookup` asks Sonarr to search TVDB.
+        # find() searches what you already have; lookup() asks Sonarr to search TVDB for you.
         matches: list[Series] = await sonarr.find(term="Frieren")
         candidates: list[Series] = await sonarr.lookup(term="Frieren")
 
-        # Adding takes a lookup result plus where it goes.
+        # Adding takes a lookup result plus where it should go.
         await sonarr.add_series(
             series=candidates[0],
             root_folder_path="/tv",
@@ -61,8 +59,8 @@ async def sonarr_sample() -> None:
         )
 ```
 
-A bare host gets the default port (`8989`) appended, and `url_base=` covers an instance served under a
-sub-path.
+A bare host gets the default port (`8989`) added for you, and `url_base=` covers an instance served
+under a sub-path.
 
 ### Radarr
 
@@ -83,20 +81,38 @@ async def radarr_sample() -> None:
         )
 ```
 
-`RadarrAPI` inherits from `SonarrAPI` — the *arr API shape is identical below the resource name.
-Use `add_movie`, `search_movie` and `refresh_movie` instead of their `_series` counterparts.
+`RadarrAPI` inherits from `SonarrAPI`; the *arr API is the same shape below the resource name. Use
+`add_movie`, `search_movie` and `refresh_movie` in place of their `_series` counterparts.
 
 ### Live updates
 
-The hub pushes series/movie, queue and command events. `listen()` starts the listener; the library cache
-updates itself whether or not you add a callback of your own.
+`listen()` subscribes to the hub. It warms the library first, then keeps the cache current on its own
+whether or not you pass a callback.
+
+The catch with the raw hub: Sonarr and Radarr never send a `created` action. An add, an edit and a
+stats refresh all come through as `updated`, and a grab or a health change comes through only as a
+body-less `sync`. Keying on the raw action gets you nothing useful, so the wrapper sorts it out for you
+before your callback runs:
+
+- `created` is a series/movie you just added, or a file that just imported.
+- `updated` is an edit, a metadata refresh, or a quality upgrade of a file you already had.
+- `deleted` is a series/movie removed.
+- a `queue` message with `created` is a new grab (a download just started).
+- a `health` message with `created` is a new health warning.
 
 ```python
+from a_sonarr_radarr import SignalRAction, SignalRMessage
+
 async def on_event(name, action, resource) -> None:
-    print(name, action, resource.get("title"))
+    if name in {SignalRMessage.series, SignalRMessage.movie} and action is SignalRAction.created:
+        print("Added:", resource.get("title"))
 
 await sonarr.listen(callback=on_event)
 ```
+
+Series/movie and file messages carry the sorted-out action in place. Queue and health only tell you
+"something changed", so the wrapper re-reads and sends one `created` per genuinely new record; the raw
+`sync` still arrives ahead of them.
 
 ### Bringing your own session
 
@@ -104,14 +120,14 @@ await sonarr.listen(callback=on_event)
 sonarr = SonarrAPI(base_url="http://localhost:8989", api_key="…", session=my_session)
 ```
 
-A borrowed session is never closed by `close()` — only one this library created is its to close. Note
-that an `aiohttp_client_cache.CachedSession` is detected and its store bypassed: an HTTP cache in front
-of a live library serves stale data that nothing can invalidate.
+A session you passed in is never closed by `close()`; only one the wrapper made is its to close. An
+`aiohttp_client_cache.CachedSession` is spotted and its store bypassed, since an HTTP cache in front of
+a live library just serves stale data nothing can invalidate.
 
 ## Advisories
 
-`check_version()` compares the running Sonarr against a table of known-vulnerable releases and returns
-the ones that apply. It answers from the status already fetched, so it costs no request.
+`check_version()` compares the running Sonarr against a table of known-vulnerable releases and hands
+back the ones that apply. It reads the status `connect()` already fetched, so it costs no request.
 
 ```python
 safe, advisories = sonarr.check_version()
@@ -119,7 +135,7 @@ safe, advisories = sonarr.check_version()
 
 ## Credits
 
-- [Sonarr] and [Radarr] for the APIs.
+- [Sonarr] and [Radarr] for the APIs, and for documenting them.
 - Written by [k8thekat].
 
 [Sonarr]: https://sonarr.tv/

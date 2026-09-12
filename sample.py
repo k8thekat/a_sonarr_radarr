@@ -2,12 +2,19 @@
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
-from a_sonarr_radarr import Advisory, MonitorType, QualityProfile, RootFolder, Series, SonarrAPI, SystemStatus
-
-if TYPE_CHECKING:
-    from a_sonarr_radarr import SignalRAction, SignalRMessage
+from a_sonarr_radarr import (
+    Advisory,
+    MonitorType,
+    QualityProfile,
+    RootFolder,
+    Series,
+    SignalRAction,
+    SignalRMessage,
+    SonarrAPI,
+    SystemStatus,
+)
 
 LOGGER: logging.Logger = logging.getLogger(__name__)
 BASE_URL = "http://localhost:8989"
@@ -65,10 +72,19 @@ async def add_sample() -> None:
 
 
 async def listen_sample() -> None:
-    """The hub pushes series, queue and command events; the cache updates itself regardless."""
+    """The hub pushes series, file, queue and health events; the cache updates itself regardless.
 
-    async def on_event(name: "SignalRMessage", action: "SignalRAction", resource: dict[str, Any]) -> None:
-        print(name, action, resource.get("title"))
+    The library normalises the raw hub action first, so `created` means a genuine add or import, an
+    upgrade stays `updated`, and a grab or health warning arrives as a `created` on its own message.
+    """
+
+    async def on_event(name: SignalRMessage, action: SignalRAction, resource: dict[str, Any]) -> None:
+        if name in {SignalRMessage.series, SignalRMessage.movie} and action is SignalRAction.created:
+            print("Added:", resource.get("title"))
+        elif name is SignalRMessage.queue and action is SignalRAction.created:
+            print("Grab:", resource.get("title"))
+        elif name is SignalRMessage.health and action is SignalRAction.created:
+            print("Health:", resource.get("source"), resource.get("message"))
 
     async with SonarrAPI(base_url=BASE_URL, api_key=API_KEY) as sonarr:
         await sonarr.connect()

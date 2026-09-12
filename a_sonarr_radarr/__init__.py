@@ -160,9 +160,9 @@ class SonarrAPI:
 
     Attributes
     ----------
-    base_url: :class:`str`
+    base_url : :class:`str`
         The instance root, without a trailing slash.
-    listener: :class:`Optional[SignalRClient]`
+    listener : :class:`Optional[SignalRClient]`
         The hub listener, once :meth:`listen` has been called.
 
     """
@@ -191,15 +191,15 @@ class SonarrAPI:
 
         Parameters
         ----------
-        base_url: :class:`str`
+        base_url : :class:`str`
             The instance root, eg `http://localhost:8989`. A bare host gets the default port added.
-        api_key: :class:`str`
+        api_key : :class:`str`
             The key from Settings → General → Security.
-        session: :class:`Optional[aiohttp.ClientSession]`, optional
+        session : :class:`Optional[aiohttp.ClientSession]`, optional
             A session to borrow, by default `None`, in which case one is created and owned here.
-        url_base: :class:`str`, optional
+        url_base : :class:`str`, optional
             Sonarr's own URL base setting, when it is served under a sub-path, by default `""`.
-        timeout: :class:`float`, optional
+        timeout : :class:`float`, optional
             Per-request timeout in seconds, by default 30.
 
         """
@@ -229,6 +229,14 @@ class SonarrAPI:
         self._folders_fetched: float = 0.0
         # Guards the library refresh; four autocompletes firing at once should cause one fetch, not four.
         self._library_lock: asyncio.Lock = asyncio.Lock()
+
+        # A grab and a health change reach us only as a bodyless `sync`, so the hub cannot say which
+        # item is new. These are the baselines each `sync` is diffed against; the first read after a
+        # connect seeds the baseline rather than reporting the whole queue as freshly grabbed.
+        self._queue_ids: set[int] = set()
+        self._queue_seeded: bool = False
+        self._health_keys: set[str] = set()
+        self._health_seeded: bool = False
 
     @classmethod
     def _normalise(cls, base_url: str) -> str:
@@ -305,13 +313,13 @@ class SonarrAPI:
         """Test the running version against the published Sonarr advisories.
 
         .. warning::
-            A pass means the build is past every fix in :data:`ADVISORIES` — it is not a clean bill of
+            A pass means the build is past every fix in :data:`ADVISORIES` - it is not a clean bill of
             health. :class:`Advisory` carries what each flaw allows, and :data:`UNCHECKED` lists the
             advisories no version number can settle.
 
         Parameters
         ----------
-        status: :class:`Optional[SystemStatus]`, optional
+        status : :class:`Optional[SystemStatus]`, optional
             A status already in hand, by default `None`, which uses the one cached from :meth:`connect`.
 
         Returns
@@ -368,18 +376,18 @@ class SonarrAPI:
 
         The concrete return is one of the members of :data:`ResponseDataAlias`; the signature stays
         ``Any`` because ``aiohttp`` hands us an untyped JSON decode, and pyright strict won't narrow a
-        ``Union | Any`` to a specific TypedDict member without explicit key checks — but every caller
+        ``Union | Any`` to a specific TypedDict member without explicit key checks - but every caller
         already annotates the result with the exact payload type it expects.
 
         Parameters
         ----------
-        method: :class:`Literal["GET", "POST", "PUT", "DELETE"]`
+        method : :class:`Literal["GET", "POST", "PUT", "DELETE"]`
             The HTTP verb.
-        path: :class:`str`
+        path : :class:`str`
             The path below `/api/v3`, with or without a leading slash.
-        params: :class:`Optional[dict[str, Any]]`, optional
+        params : :class:`Optional[dict[str, Any]]`, optional
             Query parameters, by default `None`.
-        json_body: :class:`Optional[dict[str, Any]]`, optional
+        json_body : :class:`Optional[dict[str, Any]]`, optional
             A JSON object to send as the request body, by default `None`.
 
         Returns
@@ -466,7 +474,7 @@ class SonarrAPI:
 
         Parameters
         ----------
-        force: :class:`bool`, optional
+        force : :class:`bool`, optional
             Refetch even when the cache is fresh, by default False.
 
         Returns
@@ -492,9 +500,9 @@ class SonarrAPI:
 
         Parameters
         ----------
-        series_id: :class:`int`
+        series_id : :class:`int`
             Sonarr's internal id, not the TVDB id.
-        force: :class:`bool`, optional
+        force : :class:`bool`, optional
             Skip the cache and ask Sonarr, by default False.
 
         Returns
@@ -524,10 +532,10 @@ class SonarrAPI:
 
         Parameters
         ----------
-        term: :class:`str`
+        term : :class:`str`
             A case-insensitive substring of the title.
-        limit: :class:`int`, optional
-            How many to return, by default 25 — Discord's ceiling for choices and select options.
+        limit : :class:`int`, optional
+            How many to return, by default 25 - Discord's ceiling for choices and select options.
 
         Returns
         -------
@@ -558,9 +566,9 @@ class SonarrAPI:
 
         Parameters
         ----------
-        term: :class:`str`
+        term : :class:`str`
             A title, or an id term such as `tvdb:121361`.
-        limit: :class:`int`, optional
+        limit : :class:`int`, optional
             How many to return, by default 25.
 
         Returns
@@ -587,26 +595,26 @@ class SonarrAPI:
         """Add a series from a lookup result.
 
         Sends the lookup payload back with the local settings written over it, which is what Sonarr's
-        own UI does — the metadata Sonarr needs is already in the result, and rebuilding it by hand is
+        own UI does - the metadata Sonarr needs is already in the result, and rebuilding it by hand is
         how fields get dropped.
 
         Parameters
         ----------
-        series: :class:`Series`
+        series : :class:`Series`
             A result from :meth:`lookup`.
-        quality_profile_id: :class:`int`
+        quality_profile_id : :class:`int`
             From :meth:`quality_profiles`.
-        root_folder_path: :class:`str`
+        root_folder_path : :class:`str`
             From :meth:`root_folders`.
-        monitor: :class:`MonitorType`, optional
+        monitor : :class:`MonitorType`, optional
             Which episodes to monitor on add, by default :attr:`MonitorType.all`.
-        series_type: :class:`Optional[str]`, optional
+        series_type : :class:`Optional[str]`, optional
             Override the parsing mode, by default `None`, which keeps what the lookup said.
-        season_folder: :class:`bool`, optional
+        season_folder : :class:`bool`, optional
             Store each season in its own folder, by default True.
-        search_for_missing: :class:`bool`, optional
+        search_for_missing : :class:`bool`, optional
             Start searching as soon as it is added, by default True.
-        tags: :class:`Optional[list[int]]`, optional
+        tags : :class:`Optional[list[int]]`, optional
             Tag ids to apply, by default `None`.
 
         Returns
@@ -617,7 +625,7 @@ class SonarrAPI:
         Raises
         ------
         SonarrValidationError
-            Sonarr refused it — most often because it is already in the library.
+            Sonarr refused it - most often because it is already in the library.
 
         """
         body: dict[str, Any] = dict(series.to_json())
@@ -652,11 +660,11 @@ class SonarrAPI:
 
         Parameters
         ----------
-        series_id: :class:`int`
+        series_id : :class:`int`
             Sonarr's internal id.
-        delete_files: :class:`bool`, optional
+        delete_files : :class:`bool`, optional
             Also delete what is on disk, by default False.
-        add_exclusion: :class:`bool`, optional
+        add_exclusion : :class:`bool`, optional
             Stop import lists from adding it back, by default False.
 
         .. warning::
@@ -700,14 +708,14 @@ class SonarrAPI:
     async def queue(self, *, page_size: int = 50, include_series: bool = True) -> list[QueueRecord]:
         """Return what Sonarr is downloading or importing right now.
 
-        Never cached — a queue that is a minute old is worse than no queue, and it is the one endpoint
+        Never cached - a queue that is a minute old is worse than no queue, and it is the one endpoint
         the hub sends a message for on nearly every change.
 
         Parameters
         ----------
-        page_size: :class:`int`, optional
+        page_size : :class:`int`, optional
             How many records to ask for, by default 50.
-        include_series: :class:`bool`, optional
+        include_series : :class:`bool`, optional
             Ask Sonarr to embed the series on each record, by default True.
 
         Returns
@@ -730,9 +738,9 @@ class SonarrAPI:
 
         Parameters
         ----------
-        name: :class:`CommandName`
+        name : :class:`CommandName`
             The command to run.
-        **fields: :class:`Any`
+        **fields : :class:`Any`
             Command specific keys, eg `seriesId` for a series search.
 
         Returns
@@ -764,14 +772,26 @@ class SonarrAPI:
         Every message updates the cache first, then reaches the callbacks. A consumer therefore never
         sees an event that describes a change the cache has not already applied.
 
+        .. note::
+            The library is warmed before the listener starts, because :attr:`SignalRAction.created` is
+            synthesised from "an id we have not cached before"; without a baseline the first `updated`
+            for every existing entry would be mistaken for a fresh add.
+
         Parameters
         ----------
-        callback: :class:`Optional[EventCallback]`, optional
+        callback : :class:`Optional[EventCallback]`, optional
             Awaited after each message, by default `None`. Register more with :meth:`subscribe`.
 
         """
         if callback is not None:
             self.subscribe(callback=callback)
+        # A failure here is non-fatal; the cache stays cold and fills from the hub, at the cost of the
+        # first few `updated` messages reading as adds until every id has been seen once.
+        if not self._series_cache:
+            try:
+                await self.library()
+            except SonarrError:
+                LOGGER.debug("<%s.%s> | Library warm failed; add-detection baseline is cold", type(self).__name__, "listen")
         if self.listener is None:
             self.listener = self._signalr_class(
                 base_url=self.base_url,
@@ -798,21 +818,103 @@ class SonarrAPI:
         return self.listener is not None and self.listener.connected
 
     async def _on_event(self, name: SignalRMessage, action: SignalRAction, resource: dict[str, Any]) -> None:
-        """Apply a hub message to the cache, then fan it out to the subscribers."""
+        """Apply a hub message to the cache, sort out what its action really means, then fan it out.
+
+        Sonarr and Radarr never send `created`; an add, an edit and a stats refresh all arrive as
+        `updated`, and a grab or health change arrives only as a bodyless `sync`. This is where that
+        raw stream is turned into the actions a subscriber can key on.
+        """
+        effective_action: SignalRAction = action
         if name is self._hub_library_message:
+            # A library id we have never cached is an add, since the hub has no `created` of its own.
+            if action is SignalRAction.updated and resource.get("id", 0) not in self._series_cache:
+                effective_action = SignalRAction.created
             self._apply_series(action=action, resource=resource)
         elif name is self._hub_file_message and action is not SignalRAction.sync:
             # An import changes counts without sending a library message. Refetching the one entry is a
             # few KB; marking the whole library stale would cost megabytes per item.
-            await self._refresh_series(series_id=resource.get(self._hub_file_id_key))
+            effective_action = await self._apply_file(action=action, resource=resource)
 
+        await self._dispatch(name=name, action=effective_action, resource=resource)
+
+        # The queue and health hubs only ever say "something changed" via a `sync`; the diff turns that
+        # into the per-item `created` messages the raw stream withholds.
+        if name is SignalRMessage.queue and action is SignalRAction.sync:
+            await self._diff_queue()
+        elif name is SignalRMessage.health and action is SignalRAction.sync:
+            await self._diff_health()
+
+    async def _dispatch(self, name: SignalRMessage, action: SignalRAction, resource: dict[str, Any]) -> None:
+        """Fan one message out to every subscriber, swallowing whatever a callback raises.
+
+        The callback belongs to the consumer, so a bug in it must not take down a listener the consumer
+        is relying on staying up.
+        """
         for callback in list(self._event_callbacks):
             try:
                 await callback(name, action, resource)
             except asyncio.CancelledError:
                 raise
             except Exception:
-                LOGGER.exception("<%s.%s> | Subscriber raised | Name: %s", type(self).__name__, "_on_event", name)
+                LOGGER.exception("<%s.%s> | Subscriber raised | Name: %s", type(self).__name__, "_dispatch", name)
+
+    def _library_file_count(self, series: Optional[Series]) -> int:
+        """Returns the parent's file count, the number that rises on a first import but not on an upgrade."""
+        return series.episode_file_count if series is not None else 0
+
+    async def _apply_file(self, action: SignalRAction, resource: dict[str, Any]) -> SignalRAction:
+        """Refresh the parent for a file message and label it an import or an upgrade for the subscribers."""
+        parent_id: Optional[int] = resource.get(self._hub_file_id_key)
+        before: int = self._library_file_count(self._series_cache.get(parent_id or 0))
+        await self._refresh_series(series_id=parent_id)
+        after: int = self._library_file_count(self._series_cache.get(parent_id or 0))
+        # The hub sends `updated` for both a first import and a quality upgrade; only an import moves the
+        # parent's file count, so a count that held steady is an upgrade.
+        if action is SignalRAction.updated and after > before:
+            return SignalRAction.created
+        return action
+
+    async def _diff_queue(self) -> None:
+        """Re-read the queue and re-emit every record new since the last read as a `queue` `created`."""
+        try:
+            records: list[QueueRecord] = await self.queue()
+        except SonarrError:
+            LOGGER.debug("<%s.%s> | Queue read failed; grab diff skipped", type(self).__name__, "_diff_queue")
+            return
+
+        current_ids: set[int] = {record.id for record in records}
+        # The first read after a connect is the baseline, not a burst of grabs for everything queued.
+        if self._queue_seeded is False:
+            self._queue_ids = current_ids
+            self._queue_seeded = True
+            return
+
+        new_ids: set[int] = current_ids - self._queue_ids
+        self._queue_ids = current_ids
+        for record in records:
+            if record.id in new_ids:
+                await self._dispatch(name=SignalRMessage.queue, action=SignalRAction.created, resource=dict(record.to_json()))
+
+    async def _diff_health(self) -> None:
+        """Re-read the health warnings and re-emit every one new since the last read as a `health` `created`."""
+        try:
+            warnings: list[Health] = await self.health()
+        except SonarrError:
+            LOGGER.debug("<%s.%s> | Health read failed; warning diff skipped", type(self).__name__, "_diff_health")
+            return
+
+        # Health rows carry no id, so a warning is keyed on its source and message; the first read after
+        # a connect is the baseline.
+        current: dict[str, Health] = {f"{warning.source}::{warning.message}": warning for warning in warnings}
+        if self._health_seeded is False:
+            self._health_keys = set(current)
+            self._health_seeded = True
+            return
+
+        new_keys: set[str] = set(current) - self._health_keys
+        self._health_keys = set(current)
+        for key in new_keys:
+            await self._dispatch(name=SignalRMessage.health, action=SignalRAction.created, resource=dict(current[key].to_json()))
 
     def _apply_series(self, action: SignalRAction, resource: dict[str, Any]) -> None:
         """Update the library cache from a `series` hub message."""
@@ -851,7 +953,7 @@ class RadarrAPI(SonarrAPI):
     identical, so everything below the resource name is reused. The library cache, the hub listener,
     quality profiles, root folders, system status and commands all work through inheritance.
 
-    Use :meth:`library`, :meth:`lookup`, :meth:`find` and :meth:`get_series` as normal — they hit
+    Use :meth:`library`, :meth:`lookup`, :meth:`find` and :meth:`get_series` as normal - they hit
     ``/movie`` instead of ``/series`` because of the class-level ``_library_resource`` override.
     Use :meth:`add_movie`, :meth:`search_movie` and :meth:`refresh_movie` instead of their
     ``_series`` counterparts, which carry the wrong body shape and command names for Radarr.
@@ -862,9 +964,9 @@ class RadarrAPI(SonarrAPI):
 
     Attributes
     ----------
-    base_url: :class:`str`
+    base_url : :class:`str`
         The instance root, without a trailing slash.
-    listener: :class:`Optional[RadarrSignalR]`
+    listener : :class:`Optional[RadarrSignalR]`
         The hub listener, once :meth:`listen` has been called.
 
     """
@@ -888,6 +990,10 @@ class RadarrAPI(SonarrAPI):
             self._status = status
         return True, []
 
+    def _library_file_count(self, series: Optional[Series]) -> int:
+        """A Radarr movie has at most one file, reported as `has_file` rather than an episode count."""
+        return 1 if series is not None and series.has_file is True else 0
+
     async def add_movie(
         self,
         movie: Series,
@@ -906,20 +1012,20 @@ class RadarrAPI(SonarrAPI):
 
         Parameters
         ----------
-        movie: :class:`Series`
+        movie : :class:`Series`
             A result from :meth:`lookup`.
-        quality_profile_id: :class:`int`
+        quality_profile_id : :class:`int`
             From :meth:`quality_profiles`.
-        root_folder_path: :class:`str`
+        root_folder_path : :class:`str`
             From :meth:`root_folders`.
-        monitored: :class:`bool`, optional
+        monitored : :class:`bool`, optional
             Whether the movie should be monitored on add, by default True.
-        minimum_availability: :class:`str`, optional
+        minimum_availability : :class:`str`, optional
             When Radarr considers the movie available, by default ``"released"``.
             One of ``announced``, ``inCinemas``, ``released``.
-        search_for_movie: :class:`bool`, optional
+        search_for_movie : :class:`bool`, optional
             Start searching as soon as it is added, by default True.
-        tags: :class:`Optional[list[int]]`, optional
+        tags : :class:`Optional[list[int]]`, optional
             Tag ids to apply, by default `None`.
 
         Returns
@@ -930,7 +1036,7 @@ class RadarrAPI(SonarrAPI):
         Raises
         ------
         SonarrValidationError
-            Radarr refused it — most often because it is already in the library.
+            Radarr refused it - most often because it is already in the library.
 
         """
         body: dict[str, Any] = dict(movie.to_json())

@@ -77,12 +77,12 @@ _SIZE_UNITS: tuple[str, ...] = ("B", "KB", "MB", "GB", "TB", "PB")
 def to_datetime(value: Optional[str]) -> Optional[datetime.datetime]:
     """Parse one of Sonarr's ISO 8601 timestamps into an aware :class:`datetime.datetime`.
 
-    Sonarr sends UTC with a `Z` suffix, and sends the key with a `null` for "never" — an ended series
-    has no `nextAiring` — so a missing value is a normal answer rather than an error.
+    Sonarr sends UTC with a `Z` suffix, and sends the key with a `null` for "never" - an ended series
+    has no `nextAiring` - so a missing value is a normal answer rather than an error.
 
     Parameters
     ----------
-    value: :class:`Optional[str]`
+    value : :class:`Optional[str]`
         The timestamp as Sonarr sent it.
 
     Returns
@@ -108,9 +108,9 @@ def to_size(value: Optional[Union[int, float]], *, precision: int = 1) -> str:
 
     Parameters
     ----------
-    value: :class:`Optional[Union[int, float]]`
+    value : :class:`Optional[Union[int, float]]`
         The size in bytes.
-    precision: :class:`int`, optional
+    precision : :class:`int`, optional
         Decimal places on everything above bytes, by default 1.
 
     Returns
@@ -214,6 +214,8 @@ class Series(Generic):
         self.tags: list[int] = list(data.get("tags", []))
         self.monitored: bool = data.get("monitored", False)
         self.season_folder: bool = data.get("seasonFolder", True)
+        # Radarr reports a movie's single file as a bool; Sonarr has none and counts episode files instead.
+        self.has_file: bool = data.get("hasFile", False)
         self.path: Optional[str] = data.get("path")
         self.quality_profile_id: int = data.get("qualityProfileId", 0)
         self.images: list[ImagePayload] = list(data.get("images", []))
@@ -264,7 +266,7 @@ class Series(Generic):
         """Whether Sonarr already has this series.
 
         A `series/lookup` result carries `id: 0` until it is added, which is the only reliable way to
-        tell a search hit from a library entry — the rest of the payload is identical.
+        tell a search hit from a library entry - the rest of the payload is identical.
         """
         return self.id > 0
 
@@ -296,12 +298,12 @@ class Series(Generic):
     def image(self, cover_type: CoverType = CoverType.poster) -> Optional[str]:
         """Returns the remote URL for one of the series' images.
 
-        Only `remoteUrl` is any use outside Sonarr — the sibling `url` is a path on the Sonarr host and
+        Only `remoteUrl` is any use outside Sonarr - the sibling `url` is a path on the Sonarr host and
         needs the API key, which cannot be attached to an image Discord fetches itself.
 
         Parameters
         ----------
-        cover_type: :class:`CoverType`, optional
+        cover_type : :class:`CoverType`, optional
             Which artwork to look for, by default :attr:`CoverType.poster`.
 
         Returns
@@ -347,7 +349,7 @@ class Series(Generic):
 
         Parameters
         ----------
-        base_url: :class:`str`
+        base_url : :class:`str`
             The instance root, without a trailing slash.
 
         Returns

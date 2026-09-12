@@ -52,7 +52,7 @@ class SeriesType(StrEnum):
 
 
 class MonitorType(StrEnum):
-    """`addOptions.monitor` — which episodes are monitored the moment a series is added.
+    """`addOptions.monitor` - which episodes are monitored the moment a series is added.
 
     .. note::
         `none` still adds the series, it just monitors nothing; it is not the same as not adding it.
@@ -121,7 +121,7 @@ class SignalRMessageType(IntEnum):
 
 
 class SignalRMessage(StrEnum):
-    """The `name` on a `receiveMessage` body — what part of Sonarr changed.
+    """The `name` on a `receiveMessage` body - what part of Sonarr changed.
 
     Taken from Sonarr's own `SignalRConnector.js`, which routes on exactly these strings. The three
     containing a `/` are why this is a value lookup rather than an attribute one.
@@ -153,7 +153,7 @@ class SignalRMessage(StrEnum):
 
 
 class SignalRAction(StrEnum):
-    """The `action` on a `receiveMessage` body — what happened to the resource.
+    """The `action` on a `receiveMessage` body - what happened to the resource.
 
     `sync` carries no `resource`; it means "your copy is stale, fetch it again" and is what Sonarr
     sends after a bulk edit rather than one message per row.

@@ -42,11 +42,11 @@ class SonarrError(Exception):
 
     Attributes
     ----------
-    status_code: :class:`int`
+    status_code : :class:`int`
         The HTTP status code Sonarr replied with.
-    url: :class:`str`
+    url : :class:`str`
         The URL that was requested, with the API key already stripped by the caller.
-    error_reason: :class:`str`
+    error_reason : :class:`str`
         A human readable reason, taken from Sonarr's body when it supplied one.
 
     """
@@ -71,13 +71,13 @@ class SonarrNotFoundError(SonarrError):
 class SonarrValidationError(SonarrError):
     """Raised on a `400`, which is how Sonarr reports a refused body rather than a broken one.
 
-    Sonarr answers a rejected write with an array of failures rather than a single message — adding a
-    duplicate series is a `400`, not a conflict — so the individual messages are kept for a caller that
+    Sonarr answers a rejected write with an array of failures rather than a single message - adding a
+    duplicate series is a `400`, not a conflict - so the individual messages are kept for a caller that
     wants to show them.
 
     Attributes
     ----------
-    failures: :class:`list[ValidationFailure]`
+    failures : :class:`list[ValidationFailure]`
         The raw failures as Sonarr sent them.
 
     """
@@ -100,7 +100,7 @@ class SonarrValidationError(SonarrError):
 
 
 class SonarrConnectionError(SonarrError):
-    """Raised when the request never reached Sonarr at all — DNS, refused connection, or a timeout.
+    """Raised when the request never reached Sonarr at all - DNS, refused connection, or a timeout.
 
     Carries a status code of `0`, since there was never a response to read one from.
     """

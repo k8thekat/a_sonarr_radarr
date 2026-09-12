@@ -36,7 +36,7 @@ __all__ = (
 
 LOGGER = logging.getLogger(__name__)
 
-# Sonarr versions are four part, `4.0.17.2952`, and the build is the meaningful digit — the three
+# Sonarr versions are four part, `4.0.17.2952`, and the build is the meaningful digit - the three
 # advisory fixes below all landed as build bumps inside the same 4.0 line.
 _VERSION_PATTERN: re.Pattern[str] = re.compile(r"^\D*(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:\.(\d+))?")
 
@@ -59,7 +59,7 @@ class Version(NamedTuple):
 
         Parameters
         ----------
-        value: :class:`Optional[str]`
+        value : :class:`Optional[str]`
             The version, eg `4.0.17.2952`. Missing parts count as zero.
 
         Returns
@@ -84,16 +84,16 @@ class Advisory(NamedTuple):
     """One published Sonarr security advisory, with the build that fixed it.
 
     .. warning::
-        **CVE-2026-30976 — unauthenticated arbitrary file read (CWE-22), CVSS 8.6.**
+        **CVE-2026-30976 - unauthenticated arbitrary file read (CWE-22), CVSS 8.6.**
         Files served by the API were not confined to the directory they were meant to come from, so an
-        unauthenticated remote attacker could read anything the Sonarr process can — **including
+        unauthenticated remote attacker could read anything the Sonarr process can - **including
         `config.xml`, which holds the API key this wrapper authenticates with, and the database
         credentials.** Windows only; macOS, Linux and the whole v3 line are unaffected. Present from
         v4.0 through 4.0.17.2949, fixed in **4.0.17.2952** (stable) / 4.0.17.2950 (develop).
         See https://github.com/advisories/GHSA-h393-v5hm-6h8f
 
     .. warning::
-        **CVE-2026-30975 — authentication bypass by spoofing (CWE-290), CVSS 8.1 (NVD scores it 9.8).**
+        **CVE-2026-30975 - authentication bypass by spoofing (CWE-290), CVSS 8.1 (NVD scores it 9.8).**
         An instance set to *Disabled for Local Addresses* without a reverse proxy that sanitises
         headers trusts a forged `X-Forwarded-For`, so a remote attacker can present as local and skip
         authentication entirely. Fixed in **4.0.16.2944** (stable) / 4.0.16.2942 (develop).
@@ -101,24 +101,24 @@ class Advisory(NamedTuple):
 
     .. note::
         Neither is reachable if Sonarr is not exposed to the internet, which remains the vendor's own
-        advice — reach it over a VPN or Tailscale rather than a port forward. Patching is still the fix;
+        advice - reach it over a VPN or Tailscale rather than a port forward. Patching is still the fix;
         this check exists so an unpatched instance is noticed rather than assumed.
 
     Attributes
     ----------
-    cve: :class:`str`
+    cve : :class:`str`
         The CVE identifier.
-    ghsa: :class:`str`
+    ghsa : :class:`str`
         The GitHub advisory identifier, which gives the short canonical link.
-    summary: :class:`str`
+    summary : :class:`str`
         One line on what the flaw allows.
-    fixed_in: :class:`Version`
+    fixed_in : :class:`Version`
         The first stable build that is not affected.
-    introduced_in: :class:`Version`
+    introduced_in : :class:`Version`
         The first affected build; `4.0.0.0` for the v4-only issues.
-    severity: :class:`str`
+    severity : :class:`str`
         The CVSS score and its band.
-    windows_only: :class:`bool`
+    windows_only : :class:`bool`
         Whether the flaw only reaches a Sonarr running on Windows.
 
     """
@@ -135,7 +135,7 @@ class Advisory(NamedTuple):
     def url(self) -> str:
         """Returns the short canonical advisory link.
 
-        `github.com/advisories/<GHSA>` rather than the path under the Sonarr repository — it resolves
+        `github.com/advisories/<GHSA>` rather than the path under the Sonarr repository - it resolves
         to the same page and is short enough to sit inside a log line or a Discord subtext.
         """
         return f"https://github.com/advisories/{self.ghsa}"
@@ -153,7 +153,7 @@ class Advisory(NamedTuple):
     def label(self) -> str:
         """Returns the one line form used in a log record."""
         platform: str = " (Windows only)" if self.windows_only else ""
-        return f"{self.cve} [{self.severity}]{platform} — {self.summary}; fixed in {self.fixed_in} — {self.url}"
+        return f"{self.cve} [{self.severity}]{platform} - {self.summary}; fixed in {self.fixed_in} - {self.url}"
 
     def affects(self, version: Version) -> bool:
         """Whether a given version falls inside this advisory's affected range."""
@@ -185,12 +185,12 @@ ADVISORIES: tuple[Advisory, ...] = (
 MINIMUM_SAFE: Version = max(advisory.fixed_in for advisory in ADVISORIES)
 
 # Real advisories that a version number cannot settle, so they are reported rather than tested.
-# `CVE-2025-13131` has no fixed build at all — the vendor deferred it to v5 — and `CVE-2024-45247`
+# `CVE-2025-13131` has no fixed build at all - the vendor deferred it to v5 - and `CVE-2024-45247`
 # was never given a public fixed version to compare against.
 UNCHECKED: tuple[str, ...] = (
-    ("CVE-2025-13131 — permissions on the Windows service binary allow local privilege escalation; "
+    ("CVE-2025-13131 - permissions on the Windows service binary allow local privilege escalation; "
     "the vendor rates it low and deferred the fix to v5, so no build number clears it."),
-    "CVE-2024-45247 — open redirect, 6.1 Medium; patched, but with no published fixed build to test.",
+    "CVE-2024-45247 - open redirect, 6.1 Medium; patched, but with no published fixed build to test.",
 )
 
 
@@ -199,15 +199,15 @@ def affecting(version: Optional[Version], *, on_windows: Optional[bool] = None) 
 
     .. warning::
         A clean result means only that this version is past every fix in :data:`ADVISORIES`. It is not
-        an audit — see :data:`UNCHECKED` for the known issues no build number can settle, and
+        an audit - see :data:`UNCHECKED` for the known issues no build number can settle, and
         :class:`Advisory` for what each flaw actually allows.
 
     Parameters
     ----------
-    version: :class:`Optional[Version]`
-        The running version. `None` — an unparseable answer — returns everything, because an unknown
+    version : :class:`Optional[Version]`
+        The running version. `None` - an unparseable answer - returns everything, because an unknown
         version is not a safe one.
-    on_windows: :class:`Optional[bool]`, optional
+    on_windows : :class:`Optional[bool]`, optional
         Whether the instance runs on Windows, by default `None` for unknown. A Windows-only advisory is
         kept when this is `None`, so an unknown platform never quietly drops a finding.
 
@@ -230,9 +230,9 @@ def verdict(version: Optional[Version], *, on_windows: Optional[bool] = None) ->
 
     Parameters
     ----------
-    version: :class:`Optional[Version]`
+    version : :class:`Optional[Version]`
         The running version.
-    on_windows: :class:`Optional[bool]`, optional
+    on_windows : :class:`Optional[bool]`, optional
         Whether the instance runs on Windows, by default `None`.
 
     Returns

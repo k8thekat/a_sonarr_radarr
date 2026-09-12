@@ -82,7 +82,7 @@ def ini_load(section: str = "SONARR") -> tuple[str, str, str]:
 
     Parameters
     ----------
-    section: :class:`str`
+    section : :class:`str`
         The INI section to read from, by default ``"SONARR"``.
 
     """
@@ -177,11 +177,11 @@ class Local:
 
         Parameters
         ----------
-        file: :class:`Path`
+        file : :class:`Path`
             The file path.
-        section: :class:`str`
+        section : :class:`str`
             The name of the section. `[section_name]`.
-        options: :class:`list[str]`
+        options : :class:`list[str]`
             The options to load as a list.
 
         Returns
@@ -219,9 +219,9 @@ class Local:
 
         Parameters
         ----------
-        path: :class:`Path`
+        path : :class:`Path`
             The Path to load the data from.
-        size: :class:`Optional[int]`, optional
+        size : :class:`Optional[int]`, optional
             The amount of data to read if needed, by default None will read until EOF.
 
         Returns
@@ -257,15 +257,15 @@ class Local:
 
         Parameters
         ----------
-        path: :class:`Path`, optional
+        path : :class:`Path`, optional
             The Path to write the data, default's to `Path(__file__).parent`.
-        file_name: :class:`str`
+        file_name : :class:`str`
             The name of the file, include the file extension.
-        data: :class:`bytes | dict | str | list`
+        data : :class:`bytes | dict | str | list`
             The data to write out to the path and file_name provided.
-        mode: :class:`str`, optional
+        mode : :class:`str`, optional
             The mode to open the provided file path with using `<Path.open()>`.
-        **kwargs: :class:`Any`
+        **kwargs : :class:`Any`
             Any additional kwargs to be supplied to `<json.dumps()>`, if applicable.
 
         """
@@ -323,11 +323,11 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The name of the table to alter.
-        column: :class:`str`
+        column : :class:`str`
             The name of the new column.
-        constraints: :class:`Iterable[str]`
+        constraints : :class:`Iterable[str]`
             The column type and any constraints, e.g. ``["TEXT", "NOT NULL", "DEFAULT ''"]``.
 
         """
@@ -348,11 +348,11 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The name of the table to alter.
-        column: :class:`str`
+        column : :class:`str`
             The name of the existing column to add constraints to.
-        constraints: :class:`Iterable[str]`
+        constraints : :class:`Iterable[str]`
             The constraints to add, e.g. ``["NOT NULL", "DEFAULT ''"]``.
 
         """
@@ -377,11 +377,11 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The name of the table to alter.
-        column: :class:`str`
+        column : :class:`str`
             The current name of the column.
-        new_column: :class:`str`
+        new_column : :class:`str`
             The new name for the column.
 
         """
@@ -406,13 +406,13 @@ class SQLHandler:
 
         Parameters
         ----------
-        database: :class:`Union[str, bytes]`
+        database : :class:`Union[str, bytes]`
             The path to the SQLite database file.
-        init: :class:`Optional[Callable[[sqlite3.Connection], None]]`, optional
+        init : :class:`Optional[Callable[[sqlite3.Connection], None]]`, optional
             An optional callable to initialize the connection, by default ``None``.
-        size: :class:`int`, optional
+        size : :class:`int`, optional
             The number of connections to keep in the pool, by default ``10``.
-        **kwargs: :class:`Any`
+        **kwargs : :class:`Any`
             Any additional kwargs passed to :func:`asqlite.create_pool`.
 
         Returns
@@ -433,7 +433,7 @@ class SQLHandler:
 
         Parameters
         ----------
-        schema: :class:`str`
+        schema : :class:`str`
             The full ``CREATE TABLE`` SQL statement to execute.
 
         """
@@ -450,9 +450,9 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The name of the table to alter.
-        column: :class:`str`
+        column : :class:`str`
             The name of the column to drop.
 
         """
@@ -472,11 +472,11 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The name of the table to alter.
-        column: :class:`str`
+        column : :class:`str`
             The name of the existing column to remove constraints from.
-        constraints: :class:`Iterable[str]`
+        constraints : :class:`Iterable[str]`
             The constraints to remove, e.g. ``["NOT NULL", "DEFAULT ''"]``.
 
         """
@@ -501,9 +501,9 @@ class SQLHandler:
 
         Parameters
         ----------
-        table: :class:`str`
+        table : :class:`str`
             The current name of the table.
-        new_table: :class:`str`
+        new_table : :class:`str`
             The new name for the table.
 
         """

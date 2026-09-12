@@ -42,6 +42,7 @@ __all__ = (
     "SeriesStatistics",
     "SignalRBody",
     "SignalRFrame",
+    "SignalRMessageBody",
     "SignalRNegotiation",
     "SystemStatusPayload",
     "ValidationFailure",
@@ -136,7 +137,7 @@ class AddOptions(TypedDict):
 class SeriesPayload(TypedDict):
     """The shape returned by `/series`, `/series/{id}` and `/series/lookup`.
 
-    The same dict is also what gets POSTed back to add — Sonarr's own UI takes a lookup result,
+    The same dict is also what gets POSTed back to add - Sonarr's own UI takes a lookup result,
     overwrites the local settings keys and sends the whole thing, so nearly everything is
     `NotRequired` rather than optional-typed.
     """
@@ -163,6 +164,7 @@ class SeriesPayload(TypedDict):
     originalLanguage: NotRequired[LanguagePayload]
     ratings: NotRequired[RatingsPayload]
     statistics: NotRequired[SeriesStatistics]
+    hasFile: NotRequired[bool]  # Radarr only; a movie has at most one file, where Sonarr counts episode files
     firstAired: NotRequired[str]
     lastAired: NotRequired[str]
     previousAiring: NotRequired[str]
@@ -204,7 +206,7 @@ class QueueRecordPayload(TypedDict):
     """One active or stalled download.
 
     `size` and `sizeleft` are bytes; the difference is what has landed, which is the only way to get a
-    progress figure — Sonarr does not send a percentage.
+    progress figure - Sonarr does not send a percentage.
     """
 
     id: int
@@ -295,16 +297,26 @@ class SignalRNegotiation(TypedDict, total=False):
     error: str
 
 
-class SignalRBody(TypedDict, total=False):
-    """The single argument Sonarr passes to `receiveMessage`.
+class SignalRMessageBody(TypedDict, total=False):
+    """The nested `body` of a hub message: the action and, except on a `sync`, the changed resource.
 
-    `resource` is the whole updated object — a series body is a `SeriesPayload` — which is what lets a
+    `resource` is the whole updated object - a series body is a `SeriesPayload` - which is what lets a
     cache update itself without a follow-up request. It is absent on a `sync`.
     """
 
-    name: str
     action: str
     resource: dict[str, Any]
+
+
+class SignalRBody(TypedDict, total=False):
+    """The single argument Sonarr passes to `receiveMessage`.
+
+    Only `name` and `body` sit at the top level; the action and resource are nested one level down
+    under `body` (see :class:`SignalRMessageBody`).
+    """
+
+    name: str
+    body: SignalRMessageBody
 
 
 class SignalRFrame(TypedDict, total=False):
