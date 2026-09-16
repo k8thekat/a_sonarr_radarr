@@ -30,6 +30,8 @@ if TYPE_CHECKING:
     from ._types import (
         CommandPayload,
         DiskSpacePayload,
+        EpisodeFilePayload,
+        EpisodePayload,
         HealthPayload,
         ImagePayload,
         QualityProfilePayload,
@@ -43,6 +45,8 @@ if TYPE_CHECKING:
     PayloadAlias = Union[
         SeriesPayload,
         SeasonPayload,
+        EpisodePayload,
+        EpisodeFilePayload,
         QualityProfilePayload,
         RootFolderPayload,
         QueueRecordPayload,
@@ -55,6 +59,8 @@ if TYPE_CHECKING:
 __all__ = (
     "Command",
     "DiskSpace",
+    "Episode",
+    "EpisodeFile",
     "Generic",
     "Health",
     "QualityProfile",
@@ -359,6 +365,91 @@ class Series(Generic):
 
         """
         return f"{base_url.rstrip('/')}/series/{self.title_slug}" if self.title_slug else None
+
+
+class EpisodeFile(Generic):
+    """One file on disk backing an episode; the resource an `episodefile` hub message carries.
+
+    An import arrives over the hub as one of these, so parsing it is what turns the raw event into the
+    season, quality and size a notification wants to show. The nested `mediaInfo` and language details
+    are left on `_raw` for a caller that needs them.
+    """
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "season_number", "quality", "size")
+
+    def __init__(self, data: EpisodeFilePayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.series_id: int = data.get("seriesId", 0)
+        self.season_number: int = data.get("seasonNumber", 0)
+        self.relative_path: Optional[str] = data.get("relativePath")
+        self.path: Optional[str] = data.get("path")
+        self.size: int = data.get("size", 0)
+        self.release_group: Optional[str] = data.get("releaseGroup")
+        self.date_added: Optional[datetime.datetime] = to_datetime(data.get("dateAdded"))
+
+        # `quality` wraps the resolved quality one level further down under its own `quality` key; the
+        # name is the only part shown to a person, so the revision and mediaInfo beside it are skipped.
+        quality: dict[str, Any] = dict(data.get("quality", {}))
+        self.quality: str = dict(quality.get("quality", {})).get("name", "Unknown")
+
+    @property
+    def size_display(self) -> str:
+        """Returns `size` humanised."""
+        return to_size(self.size)
+
+
+class Episode(Generic):
+    """One episode of a series.
+
+    .. note::
+        Sonarr only. Radarr manages movies, which have no episodes, so :class:`RadarrAPI` never
+        returns one of these.
+
+    """
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "code", "title", "has_file")
+
+    def __init__(self, data: EpisodePayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.series_id: int = data.get("seriesId", 0)
+        self.tvdb_id: int = data.get("tvdbId", 0)
+        self.episode_file_id: int = data.get("episodeFileId", 0)
+        self.season_number: int = data.get("seasonNumber", 0)
+        self.episode_number: int = data.get("episodeNumber", 0)
+        self.absolute_episode_number: Optional[int] = data.get("absoluteEpisodeNumber")
+        self.title: str = data.get("title", "TBA")
+        self.overview: Optional[str] = data.get("overview")
+        self.has_file: bool = data.get("hasFile", False)
+        self.monitored: bool = data.get("monitored", False)
+        self.runtime: int = data.get("runtime", 0)
+        self.air_date: Optional[datetime.datetime] = to_datetime(data.get("airDateUtc"))
+
+        # `episodeFile` is present only when the episode was fetched with `includeEpisodeFile`; an
+        # unaired or unimported episode has no file at all, so a missing key is the normal answer.
+        file_data: Optional[EpisodeFilePayload] = data.get("episodeFile")
+        self.file: Optional[EpisodeFile] = EpisodeFile(data=file_data) if file_data is not None else None
+
+    @property
+    def code(self) -> str:
+        """Returns the `S01E05` style code Sonarr numbers the episode by; a special is season zero."""
+        return f"S{self.season_number:02d}E{self.episode_number:02d}"
+
+    @property
+    def specials(self) -> bool:
+        """Whether this is a special, which Sonarr files under season zero."""
+        return self.season_number == 0
+
+    @property
+    def display_title(self) -> str:
+        """Returns `S01E05 - Title`, the one-line label for a notification."""
+        return f"{self.code} - {self.title}"
+
+    @property
+    def aired(self) -> bool:
+        """Whether the episode's air date has passed; `False` when Sonarr has no date for it yet."""
+        return self.air_date is not None and self.air_date <= datetime.datetime.now(tz=datetime.UTC)
 
 
 class QualityProfile(Generic):

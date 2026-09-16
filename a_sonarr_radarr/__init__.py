@@ -37,7 +37,20 @@ from ._enums import *
 from ._enums import CommandName, MonitorType, SignalRAction, SignalRMessage
 from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, affecting, verdict
 from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
-from .modules import Command, DiskSpace, Health, QualityProfile, QueueRecord, RootFolder, Season, Series, SystemStatus, to_size
+from .modules import (
+    Command,
+    DiskSpace,
+    Episode,
+    EpisodeFile,
+    Health,
+    QualityProfile,
+    QueueRecord,
+    RootFolder,
+    Season,
+    Series,
+    SystemStatus,
+    to_size,
+)
 from .signalr import RadarrSignalR, SignalRClient, SonarrSignalR
 
 if TYPE_CHECKING:
@@ -48,6 +61,7 @@ if TYPE_CHECKING:
     from ._types import (
         CommandPayload,
         DiskSpacePayload,
+        EpisodePayload,
         ErrorPayload,
         HealthPayload,
         QualityProfilePayload,
@@ -64,6 +78,8 @@ if TYPE_CHECKING:
         SystemStatusPayload,
         SeriesPayload,
         list[SeriesPayload],
+        EpisodePayload,
+        list[EpisodePayload],
         QualityProfilePayload,
         list[QualityProfilePayload],
         RootFolderPayload,
@@ -103,6 +119,8 @@ __all__ = (
     "CommandName",
     "CoverType",
     "DiskSpace",
+    "Episode",
+    "EpisodeFile",
     "Health",
     "MonitorType",
     "QualityProfile",
@@ -523,6 +541,64 @@ class SonarrAPI:
         series: Series = Series(data=payload)
         self._series_cache[series.id] = series
         return series
+
+    async def episodes(self, series_id: int, *, include_episode_file: bool = True) -> list[Episode]:
+        """Return every episode of a series, ordered by season then episode number.
+
+        Uncached; episode state moves on every import, and the whole point of asking is to see the
+        current picture rather than one from before the file landed.
+
+        .. note::
+            Sonarr only. Radarr manages movies, which have no episodes, so calling this on
+            :class:`RadarrAPI` reaches an endpoint Radarr does not serve.
+
+        Parameters
+        ----------
+        series_id : :class:`int`
+            Sonarr's internal series id, not the TVDB id.
+        include_episode_file : :class:`bool`, optional
+            Embed the file backing each episode so :attr:`Episode.file` is populated, by default True.
+
+        Returns
+        -------
+        :class:`list[Episode]`
+            The series' episodes, specials included, in airing order.
+
+        """
+        params: dict[str, Any] = {"seriesId": series_id, "includeEpisodeFile": str(include_episode_file).lower()}
+        payload: list[EpisodePayload] = await self._request("GET", "episode", params=params)
+        parsed: list[Episode] = [Episode(data=entry) for entry in payload]
+        return sorted(parsed, key=lambda episode: (episode.season_number, episode.episode_number))
+
+    async def get_episode(self, episode_id: int, *, include_episode_file: bool = True) -> Optional[Episode]:
+        """Return one episode by its Sonarr id.
+
+        This is the lookup an `episodefile` import event needs: the file resource carries the ids of the
+        episodes it satisfied, and each one resolves here to the season, number and title a notification
+        wants to name.
+
+        .. note::
+            Sonarr only; see :meth:`episodes`.
+
+        Parameters
+        ----------
+        episode_id : :class:`int`
+            Sonarr's internal episode id, not the episode number.
+        include_episode_file : :class:`bool`, optional
+            Embed the backing file so :attr:`Episode.file` is populated, by default True.
+
+        Returns
+        -------
+        :class:`Optional[Episode]`
+            The episode, or `None` when Sonarr no longer has it.
+
+        """
+        params: dict[str, Any] = {"includeEpisodeFile": str(include_episode_file).lower()}
+        try:
+            payload: EpisodePayload = await self._request("GET", f"episode/{episode_id}", params=params)
+        except SonarrNotFoundError:
+            return None
+        return Episode(data=payload)
 
     async def find(self, term: str, *, limit: int = 25) -> list[Series]:
         """Search the *cached library* for a series by title.
@@ -954,9 +1030,11 @@ class RadarrAPI(SonarrAPI):
     quality profiles, root folders, system status and commands all work through inheritance.
 
     Use :meth:`library`, :meth:`lookup`, :meth:`find` and :meth:`get_series` as normal - they hit
-    ``/movie`` instead of ``/series`` because of the class-level ``_library_resource`` override.
+    `/movie` instead of `/series` because of the class-level `_library_resource` override.
     Use :meth:`add_movie`, :meth:`search_movie` and :meth:`refresh_movie` instead of their
-    ``_series`` counterparts, which carry the wrong body shape and command names for Radarr.
+    `_series` counterparts, which carry the wrong body shape and command names for Radarr.
+    :meth:`episodes` and :meth:`get_episode` have no movie equivalent and raise
+    :class:`NotImplementedError` on this class.
 
     .. note::
         Call :meth:`connect` before use and :meth:`close` on teardown, or use the class as an async
@@ -993,6 +1071,33 @@ class RadarrAPI(SonarrAPI):
     def _library_file_count(self, series: Optional[Series]) -> int:
         """A Radarr movie has at most one file, reported as `has_file` rather than an episode count."""
         return 1 if series is not None and series.has_file is True else 0
+
+    async def episodes(self, series_id: int, *, include_episode_file: bool = True) -> list[Episode]:
+        """Not available on Radarr; a movie has no episodes.
+
+        Overridden so the call fails here rather than reaching `GET /episode`, which Radarr does not
+        serve - the inherited method would spend a round trip only to raise `SonarrNotFoundError`.
+
+        Raises
+        ------
+        NotImplementedError
+            Always; Radarr manages movies, which have no episode concept.
+
+        """
+        msg = "Radarr manages movies, which have no episodes; `episodes` is Sonarr only."
+        raise NotImplementedError(msg)
+
+    async def get_episode(self, episode_id: int, *, include_episode_file: bool = True) -> Optional[Episode]:
+        """Not available on Radarr; a movie has no episodes. See :meth:`episodes`.
+
+        Raises
+        ------
+        NotImplementedError
+            Always; Radarr manages movies, which have no episode concept.
+
+        """
+        msg = "Radarr manages movies, which have no episodes; `get_episode` is Sonarr only."
+        raise NotImplementedError(msg)
 
     async def add_movie(
         self,

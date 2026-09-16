@@ -27,6 +27,8 @@ __all__ = (
     "AlternateTitle",
     "CommandPayload",
     "DiskSpacePayload",
+    "EpisodeFilePayload",
+    "EpisodePayload",
     "ErrorPayload",
     "HealthPayload",
     "ImagePayload",
@@ -184,6 +186,52 @@ class SeriesPayload(TypedDict):
     qualityProfileId: NotRequired[int]
     languageProfileId: NotRequired[int]
     addOptions: NotRequired[AddOptions]
+
+
+class EpisodeFilePayload(TypedDict):
+    """One file on disk, as `/episodefile` returns it and as an `episodefile` hub message carries it.
+
+    `quality` nests the resolved quality one level further down under its own `quality` key, alongside
+    a `revision`; only the inner `name` is worth surfacing, so the rest is left to be read off `_raw`.
+    """
+
+    id: Required[int]
+    seriesId: NotRequired[int]
+    seasonNumber: NotRequired[int]
+    relativePath: NotRequired[str]
+    path: NotRequired[str]
+    size: NotRequired[int]
+    dateAdded: NotRequired[str]
+    releaseGroup: NotRequired[str]
+    quality: NotRequired[dict[str, Any]]
+    mediaInfo: NotRequired[dict[str, Any]]
+    languages: NotRequired[list[LanguagePayload]]
+    qualityCutoffNotMet: NotRequired[bool]
+
+
+class EpisodePayload(TypedDict):
+    """The shape returned by `/episode` and `/episode/{id}`, and carried by an `episode` hub message.
+
+    `episodeFile` is only populated when the episode was requested with `includeEpisodeFile`; an
+    unaired or unimported episode has no file at all, so the key is absent rather than `null`.
+    """
+
+    id: Required[int]
+    seriesId: Required[int]
+    tvdbId: NotRequired[int]
+    episodeFileId: NotRequired[int]
+    seasonNumber: Required[int]
+    episodeNumber: Required[int]
+    absoluteEpisodeNumber: NotRequired[int]
+    title: NotRequired[str]
+    airDate: NotRequired[str]
+    airDateUtc: NotRequired[str]
+    overview: NotRequired[str]
+    hasFile: NotRequired[bool]
+    monitored: NotRequired[bool]
+    runtime: NotRequired[int]
+    finaleType: NotRequired[str]
+    episodeFile: NotRequired[EpisodeFilePayload]
 
 
 class QualityProfilePayload(TypedDict):
