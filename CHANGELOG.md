@@ -1,3 +1,5 @@
+# Version - 1.1.0-dev - [16a10ab](https://github.com/k8thekat/a_sonarr_radarr/commit/16a10ab)
+
 # CHANGELOG
 
 ## SignalR generalised, backoff, template sync — v1.1.0-dev
