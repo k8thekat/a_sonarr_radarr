@@ -134,12 +134,12 @@ dmypy.json
 *.sqlite3
 
 # Cache
-cache/
+.cache/
 
-# Project specific
-*logs
-*local_data/
+# Project specific, ignored files and folders take a `.` prefix
+.logs/
+.local_data/
 *.egg-info/
-_responses/
+.responses/
 # Local development config; holds the instance URL and API key.
-local.ini
+.local.ini

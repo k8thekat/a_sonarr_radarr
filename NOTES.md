@@ -85,7 +85,7 @@ A consumer that cares about the movie-only fields works around the rest with its
 
 # Captured responses (test fixtures)
 
-`_responses/` holds reference captures of live Sonarr and Radarr responses, for building and testing the
+`.responses/` holds reference captures of live Sonarr and Radarr responses, for building and testing the
 wrapper against real shapes. All REST captures are read-only `GET`s against `/api/v3`. Large list
 responses are trimmed to the first two entries so each file documents structure without carrying a whole
 library; `queue` keeps two of its `records`. Everything else is captured whole.
