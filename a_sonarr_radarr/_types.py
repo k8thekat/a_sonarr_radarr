@@ -20,7 +20,7 @@ Software Foundation, 51 Franklin Street - Fifth Floor, Boston, MA
 
 from __future__ import annotations
 
-from typing import Any, NotRequired, Required, TypedDict
+from typing import Any, NotRequired, Required, TypedDict, Union
 
 __all__ = (
     "AddOptions",
@@ -33,11 +33,22 @@ __all__ = (
     "HealthPayload",
     "ImagePayload",
     "LanguagePayload",
+    "MediaInfoPayload",
+    "MissingPage",
+    "QualityModel",
+    "QualityPayload",
+    "QualityProfileItem",
     "QualityProfilePayload",
+    "QualityRevision",
     "QueuePage",
     "QueueRecordPayload",
+    "QueueStatusMessage",
     "RatingsPayload",
+    "ReleaseEpisodeInfo",
+    "ReleasePayload",
+    "ReleaseRejection",
     "RootFolderPayload",
+    "SceneMapping",
     "SeasonPayload",
     "SeasonStatistics",
     "SeriesPayload",
@@ -85,6 +96,28 @@ class LanguagePayload(TypedDict):
     name: str
 
 
+class QualityPayload(TypedDict):
+    """One quality, eg. `WEBDL-1080p`, as a :class:`QualityModel` and a quality profile item carry it."""
+
+    id: int
+    name: str
+    source: NotRequired[str]
+    resolution: NotRequired[int]
+
+
+class QualityRevision(TypedDict):
+    version: int
+    real: int
+    isRepack: bool
+
+
+class QualityModel(TypedDict):
+    """The `quality` key on an episode file, a queue record and a release."""
+
+    quality: QualityPayload
+    revision: NotRequired[QualityRevision]
+
+
 class RatingsPayload(TypedDict):
     votes: int
     value: float
@@ -94,6 +127,8 @@ class AlternateTitle(TypedDict):
     title: str
     seasonNumber: NotRequired[int]
     sceneSeasonNumber: NotRequired[int]
+    sceneOrigin: NotRequired[str]
+    comment: NotRequired[str]
 
 
 class SeasonStatistics(TypedDict):
@@ -188,6 +223,47 @@ class SeriesPayload(TypedDict):
     addOptions: NotRequired[AddOptions]
 
 
+class MediaInfoPayload(TypedDict):
+    """What Sonarr read out of an imported file. `audioLanguages` and `subtitles` are `/` separated codes."""
+
+    audioBitrate: NotRequired[int]
+    audioChannels: NotRequired[float]
+    audioCodec: NotRequired[str]
+    audioLanguages: NotRequired[str]
+    audioStreamCount: NotRequired[int]
+    videoBitDepth: NotRequired[int]
+    videoBitrate: NotRequired[int]
+    videoCodec: NotRequired[str]
+    videoFps: NotRequired[float]
+    videoDynamicRange: NotRequired[str]
+    videoDynamicRangeType: NotRequired[str]
+    resolution: NotRequired[str]
+    runTime: NotRequired[str]
+    scanType: NotRequired[str]
+    subtitles: NotRequired[str]
+
+
+class CustomFormatRef(TypedDict):
+    """A custom format a release, file or queue record matched, by ID and name.
+
+    The entry on a release from `GET /release` is the only capture to date.
+    """
+
+    id: int
+    name: str
+
+
+class ProfileFormatItem(TypedDict):
+    """The score a quality profile gives a custom format, from the profile's `formatItems`.
+
+    `format` is the ID of the custom format. A new custom format lands in each profile with a score of 0.
+    """
+
+    format: int
+    name: str
+    score: int
+
+
 class EpisodeFilePayload(TypedDict):
     """One file on disk, as `/episodefile` returns it and as an `episodefile` hub message carries it.
 
@@ -202,10 +278,15 @@ class EpisodeFilePayload(TypedDict):
     path: NotRequired[str]
     size: NotRequired[int]
     dateAdded: NotRequired[str]
+    sceneName: NotRequired[str]
     releaseGroup: NotRequired[str]
-    quality: NotRequired[dict[str, Any]]
-    mediaInfo: NotRequired[dict[str, Any]]
+    quality: NotRequired[QualityModel]
+    mediaInfo: NotRequired[MediaInfoPayload]
     languages: NotRequired[list[LanguagePayload]]
+    customFormats: NotRequired[list[CustomFormatRef]]
+    customFormatScore: NotRequired[int]
+    indexerFlags: NotRequired[int]
+    releaseType: NotRequired[str]
     qualityCutoffNotMet: NotRequired[bool]
 
 
@@ -214,6 +295,8 @@ class EpisodePayload(TypedDict):
 
     `episodeFile` is only populated when the episode was requested with `includeEpisodeFile`; an
     unaired or unimported episode has no file at all, so the key is absent rather than `null`.
+
+    `series` is only populated by `/wanted/missing` when it was asked for with `includeSeries`.
     """
 
     id: Required[int]
@@ -223,15 +306,31 @@ class EpisodePayload(TypedDict):
     seasonNumber: Required[int]
     episodeNumber: Required[int]
     absoluteEpisodeNumber: NotRequired[int]
+    sceneAbsoluteEpisodeNumber: NotRequired[int]
+    sceneEpisodeNumber: NotRequired[int]
+    sceneSeasonNumber: NotRequired[int]
+    unverifiedSceneNumbering: NotRequired[bool]
     title: NotRequired[str]
     airDate: NotRequired[str]
     airDateUtc: NotRequired[str]
+    lastSearchTime: NotRequired[str]
     overview: NotRequired[str]
     hasFile: NotRequired[bool]
     monitored: NotRequired[bool]
     runtime: NotRequired[int]
     finaleType: NotRequired[str]
     episodeFile: NotRequired[EpisodeFilePayload]
+    series: NotRequired[SeriesPayload]
+
+
+class QualityProfileItem(TypedDict):
+    """One row of a quality profile, either a single quality or a named group of rows."""
+
+    id: NotRequired[int]
+    name: NotRequired[str]
+    quality: NotRequired[QualityPayload]
+    items: list[QualityProfileItem]
+    allowed: bool
 
 
 class QualityProfilePayload(TypedDict):
@@ -239,7 +338,11 @@ class QualityProfilePayload(TypedDict):
     name: str
     upgradeAllowed: NotRequired[bool]
     cutoff: NotRequired[int]
-    items: NotRequired[list[dict[str, Any]]]
+    items: NotRequired[list[QualityProfileItem]]
+    minFormatScore: NotRequired[int]
+    cutoffFormatScore: NotRequired[int]
+    minUpgradeFormatScore: NotRequired[int]
+    formatItems: NotRequired[list[ProfileFormatItem]]
 
 
 class RootFolderPayload(TypedDict):
@@ -248,6 +351,13 @@ class RootFolderPayload(TypedDict):
     accessible: NotRequired[bool]
     freeSpace: NotRequired[int]
     unmappedFolders: NotRequired[list[dict[str, Any]]]
+
+
+class QueueStatusMessage(TypedDict):
+    """Why a queue record is held up. `title` is the file or release the `messages` are about."""
+
+    title: NotRequired[str]
+    messages: NotRequired[list[str]]
 
 
 class QueueRecordPayload(TypedDict):
@@ -260,20 +370,29 @@ class QueueRecordPayload(TypedDict):
     id: int
     seriesId: NotRequired[int]
     episodeId: NotRequired[int]
+    seasonNumber: NotRequired[int]
+    languages: NotRequired[list[LanguagePayload]]
+    quality: NotRequired[QualityModel]
+    customFormats: NotRequired[list[CustomFormatRef]]
+    customFormatScore: NotRequired[int]
     title: NotRequired[str]
     status: NotRequired[str]
     size: NotRequired[float]
     sizeleft: NotRequired[float]
     timeleft: NotRequired[str]
     estimatedCompletionTime: NotRequired[str]
+    added: NotRequired[str]
     trackedDownloadStatus: NotRequired[str]
     trackedDownloadState: NotRequired[str]
+    statusMessages: NotRequired[list[QueueStatusMessage]]
+    errorMessage: NotRequired[str]
+    downloadId: NotRequired[str]
     downloadClient: NotRequired[str]
+    downloadClientHasPostImportCategory: NotRequired[bool]
     protocol: NotRequired[str]
     indexer: NotRequired[str]
-    errorMessage: NotRequired[str]
-    quality: NotRequired[dict[str, Any]]
-    statusMessages: NotRequired[list[dict[str, Any]]]
+    outputPath: NotRequired[str]
+    episodeHasFile: NotRequired[bool]
 
 
 class QueuePage(TypedDict):
@@ -285,6 +404,296 @@ class QueuePage(TypedDict):
     sortKey: NotRequired[str]
     sortDirection: NotRequired[str]
     records: list[QueueRecordPayload]
+
+
+class MissingPage(TypedDict):
+    """One page of `GET /wanted/missing`, the monitored episodes that aired and have no file."""
+
+    page: int
+    pageSize: int
+    totalRecords: int
+    sortKey: NotRequired[str]
+    sortDirection: NotRequired[str]
+    records: list[EpisodePayload]
+
+
+class ReleaseRejection(TypedDict):
+    """One reason Sonarr turned a release down, in the object form newer builds send."""
+
+    message: NotRequired[str]
+    reason: NotRequired[str]
+    type: NotRequired[str]
+
+
+class ReleaseEpisodeInfo(TypedDict):
+    """One episode Sonarr matched a release to, from the release's `mappedEpisodeInfo`."""
+
+    id: int
+    seasonNumber: int
+    episodeNumber: int
+    absoluteEpisodeNumber: NotRequired[int]
+    title: NotRequired[str]
+
+
+class SceneMapping(TypedDict):
+    """The alias Sonarr matched a release title through, when the title was not the series' own."""
+
+    title: NotRequired[str]
+    seasonNumber: NotRequired[int]
+    sceneSeasonNumber: NotRequired[int]
+
+
+class ReleasePayload(TypedDict):
+    """One search result from `GET /release`, with the verdict Sonarr reached on it.
+
+    `quality` nests the same way it does on an episode file. `rejections` is an array of plain strings
+    on Sonarr 4.0 and an array of :class:`ReleaseRejection` objects on newer builds.
+    """
+
+    guid: Required[str]
+    title: Required[str]
+    indexerId: NotRequired[int]
+    indexer: NotRequired[str]
+    protocol: NotRequired[str]
+    size: NotRequired[int]
+    age: NotRequired[int]
+    ageHours: NotRequired[float]
+    ageMinutes: NotRequired[float]
+    publishDate: NotRequired[str]
+    infoUrl: NotRequired[str]
+    downloadUrl: NotRequired[str]
+    infoHash: NotRequired[str]
+    seeders: NotRequired[int]
+    leechers: NotRequired[int]
+    indexerFlags: NotRequired[int]
+    releaseGroup: NotRequired[str]
+    releaseHash: NotRequired[str]
+    seriesTitle: NotRequired[str]
+    tvdbId: NotRequired[int]
+    tvRageId: NotRequired[int]
+    imdbId: NotRequired[str]
+    quality: NotRequired[QualityModel]
+    qualityWeight: NotRequired[int]
+    languages: NotRequired[list[LanguagePayload]]
+    languageWeight: NotRequired[int]
+    customFormats: NotRequired[list[CustomFormatRef]]
+    customFormatScore: NotRequired[int]
+    releaseWeight: NotRequired[int]
+    sceneSource: NotRequired[bool]
+    sceneMapping: NotRequired[SceneMapping]
+    fullSeason: NotRequired[bool]
+    seasonNumber: NotRequired[int]
+    episodeNumbers: NotRequired[list[int]]
+    absoluteEpisodeNumbers: NotRequired[list[int]]
+    mappedSeriesId: NotRequired[int]
+    mappedSeasonNumber: NotRequired[int]
+    mappedEpisodeNumbers: NotRequired[list[int]]
+    mappedAbsoluteEpisodeNumbers: NotRequired[list[int]]
+    mappedEpisodeInfo: NotRequired[list[ReleaseEpisodeInfo]]
+    isAbsoluteNumbering: NotRequired[bool]
+    isDaily: NotRequired[bool]
+    isPossibleSpecialEpisode: NotRequired[bool]
+    special: NotRequired[bool]
+    episodeRequested: NotRequired[bool]
+    downloadAllowed: NotRequired[bool]
+    approved: NotRequired[bool]
+    temporarilyRejected: NotRequired[bool]
+    rejected: NotRequired[bool]
+    rejections: NotRequired[list[Union[str, ReleaseRejection]]]
+
+
+class QualityDefinitionPayload(TypedDict):
+    """The size limits of one quality, from `GET /qualitydefinition`.
+
+    The sizes are megabytes per minute of runtime. Sonarr leaves `maxSize` and `preferredSize` out
+    of a quality that has no upper limit.
+    """
+
+    id: int
+    quality: QualityPayload
+    title: str
+    weight: int
+    minSize: float
+    maxSize: NotRequired[float]
+    preferredSize: NotRequired[float]
+
+
+class ProviderFieldOption(TypedDict):
+    """One choice of a `select` field, from the field's `selectOptions`."""
+
+    value: int
+    name: str
+    order: int
+    hint: NotRequired[str]
+
+
+class ProviderField(TypedDict):
+    """One setting of an indexer or of a custom format condition, a row of its form in the web panel.
+
+    `name` is the setting's key, and `value` holds what was entered. Sonarr leaves `value` out of a
+    setting that is empty.
+    """
+
+    order: int
+    name: str
+    label: str
+    # The form control. `textbox`, `number`, `checkbox` and `select` are the ones seen.
+    type: str
+    # `apiKey` marks a secret, the others seen are `normal`.
+    privacy: str
+    advanced: bool
+    isFloat: bool
+    value: NotRequired[Union[str, int, bool, list[int]]]
+    unit: NotRequired[str]
+    helpText: NotRequired[str]
+    selectOptions: NotRequired[list[ProviderFieldOption]]
+    selectOptionsProviderAction: NotRequired[str]
+
+
+class IndexerPayload(TypedDict):
+    """One indexer from `GET /indexer`.
+
+    A `PUT /indexer/{id}` takes the same object back, with the changed entries in `fields`.
+    """
+
+    id: int
+    name: str
+    # The kind of indexer. `Newznab`, `Torznab` and `Nyaa` are the ones seen.
+    implementation: str
+    implementationName: str
+    configContract: str
+    infoLink: str
+    # `torrent` or `usenet`.
+    protocol: str
+    priority: int
+    enableRss: bool
+    enableAutomaticSearch: bool
+    enableInteractiveSearch: bool
+    supportsRss: bool
+    supportsSearch: bool
+    seasonSearchMaximumSingleEpisodeAge: int
+    downloadClientId: int
+    tags: list[int]
+    fields: list[ProviderField]
+
+
+class CustomFormatCondition(TypedDict):
+    """One condition of a custom format, from the format's `specifications`.
+
+    `implementation` is the kind of condition, `ReleaseTitleSpecification` matches the `value` field
+    as a regular expression against the release title.
+    """
+
+    name: str
+    implementation: str
+    implementationName: str
+    infoLink: str
+    negate: bool
+    required: bool
+    fields: list[ProviderField]
+
+
+class CustomFormatPayload(TypedDict):
+    """One custom format from `GET /customformat`, a named set of conditions a quality profile can score."""
+
+    id: int
+    name: str
+    includeCustomFormatWhenRenaming: bool
+    specifications: list[CustomFormatCondition]
+
+
+class ParsedSeriesTitle(TypedDict):
+    """The series name Sonarr read out of a release title, with and without the year."""
+
+    title: str
+    titleWithoutYear: str
+    year: int
+
+
+class ParsedEpisodeInfo(TypedDict):
+    """What Sonarr read out of a release title, before the title is matched to a series."""
+
+    releaseTitle: str
+    seriesTitle: str
+    seriesTitleInfo: ParsedSeriesTitle
+    quality: QualityModel
+    seasonNumber: int
+    episodeNumbers: list[int]
+    absoluteEpisodeNumbers: list[int]
+    specialAbsoluteEpisodeNumbers: list[int]
+    airDate: NotRequired[str]
+    languages: list[LanguagePayload]
+    fullSeason: bool
+    isPartialSeason: bool
+    isMultiSeason: bool
+    isSeasonExtra: bool
+    isSplitEpisode: bool
+    isMiniSeries: bool
+    special: bool
+    releaseGroup: str
+    releaseHash: str
+    seasonPart: int
+    releaseTokens: str
+    isDaily: bool
+    isAbsoluteNumbering: bool
+    isPossibleSpecialEpisode: bool
+    isPossibleSceneSeasonSpecial: bool
+    releaseType: str
+
+
+class ParsePayload(TypedDict):
+    """The answer of `GET /parse`, how Sonarr reads one release title.
+
+    Sonarr leaves `parsedEpisodeInfo` out of a title the parser can't read, and `series` out of a
+    title that matches no series in the library. `customFormatScore` is the score in the matched
+    series' quality profile.
+    """
+
+    title: str
+    parsedEpisodeInfo: NotRequired[ParsedEpisodeInfo]
+    series: NotRequired[SeriesPayload]
+    episodes: NotRequired[list[EpisodePayload]]
+    languages: NotRequired[list[LanguagePayload]]
+    customFormats: NotRequired[list[CustomFormatRef]]
+    customFormatScore: int
+
+
+class ReleaseProfilePayload(TypedDict):
+    """One release profile from `GET /releaseprofile`, the terms a release title must or must not hold.
+
+    An `indexerId` of 0 applies the profile to every indexer.
+    """
+
+    id: int
+    name: str
+    enabled: bool
+    required: list[str]
+    ignored: list[str]
+    indexerId: int
+    tags: list[int]
+
+
+class LogRecordPayload(TypedDict):
+    """One line of Sonarr's own log, from the `records` of `GET /log`."""
+
+    id: int
+    time: str
+    level: str
+    logger: str
+    message: str
+    exception: NotRequired[str]
+    exceptionType: NotRequired[str]
+
+
+class LogPage(TypedDict):
+    """One page of `GET /log`."""
+
+    page: int
+    pageSize: int
+    sortKey: str
+    sortDirection: str
+    totalRecords: int
+    records: list[LogRecordPayload]
 
 
 class SystemStatusPayload(TypedDict, total=False):
@@ -300,7 +709,24 @@ class SystemStatusPayload(TypedDict, total=False):
     isProduction: bool
     startTime: str
     appData: str
+    startupPath: str
     urlBase: str
+    mode: str
+    authentication: str
+    runtimeName: str
+    databaseType: str
+    databaseVersion: str
+    migrationVersion: int
+    packageVersion: str
+    packageAuthor: str
+    packageUpdateMechanism: str
+    isAdmin: bool
+    isDebug: bool
+    isUserInteractive: bool
+    isNetCore: bool
+    isLinux: bool
+    isOsx: bool
+    isWindows: bool
 
 
 class HealthPayload(TypedDict, total=False):

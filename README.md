@@ -62,6 +62,32 @@ async def sonarr_sample() -> None:
 A bare host gets the default port (`8989`) added for you, and `url_base=` covers an instance served
 under a sub-path.
 
+#### Missing episodes
+
+```python
+from a_sonarr_radarr import Episode, QueueRecord, Release, SonarrAPI
+
+async def missing_sample() -> None:
+    async with SonarrAPI(base_url="http://localhost:8989", api_key="...") as sonarr:
+        # The monitored episodes that have aired and have no file.
+        missing: list[Episode] = await sonarr.missing()
+
+        # The queue says which of them are already downloading.
+        queue: list[QueueRecord] = await sonarr.queue(page_size=1000)
+        queued: set[int] = {record.episode_id for record in queue}
+
+        for episode in missing:
+            if episode.id in queued:
+                continue
+            # What the indexers have for the episode, and why Sonarr did not grab each release.
+            # Nothing is grabbed, and each call can take a minute or more.
+            releases: list[Release] = await sonarr.releases(episode_id=episode.id)
+            for release in releases:
+                print(release.title, release.quality, release.approved, release.rejections)
+```
+
+`missing()` and `releases()` are Sonarr only for now.
+
 ### Radarr
 
 ```python

@@ -23,7 +23,7 @@ from __future__ import annotations
 __title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
-__version__ = "1.1.0-dev"
+__version__ = "1.1.0.dev1"
 __credits__ = "The Sonarr and Radarr teams"
 
 import asyncio
@@ -45,6 +45,7 @@ from .modules import (
     Health,
     QualityProfile,
     QueueRecord,
+    Release,
     RootFolder,
     Season,
     Series,
@@ -64,8 +65,10 @@ if TYPE_CHECKING:
         EpisodePayload,
         ErrorPayload,
         HealthPayload,
+        MissingPage,
         QualityProfilePayload,
         QueuePage,
+        ReleasePayload,
         RootFolderPayload,
         SeriesPayload,
         SystemStatusPayload,
@@ -85,6 +88,8 @@ if TYPE_CHECKING:
         RootFolderPayload,
         list[RootFolderPayload],
         QueuePage,
+        MissingPage,
+        list[ReleasePayload],
         CommandPayload,
         HealthPayload,
         list[HealthPayload],
@@ -107,7 +112,7 @@ class VersionInfo(NamedTuple):
     release_level: Literal["release", "development"]
 
 
-version_info: VersionInfo = VersionInfo(major=1, minor=0, revision=0, release_level="development")
+version_info: VersionInfo = VersionInfo(major=1, minor=1, revision=0, release_level="development")
 
 
 __all__ = (
@@ -126,6 +131,7 @@ __all__ = (
     "QualityProfile",
     "QueueRecord",
     "RadarrAPI",
+    "Release",
     "RootFolder",
     "Season",
     "Series",
@@ -157,6 +163,9 @@ SETTINGS_TTL: float = 3600.0
 DEFAULT_PORT: int = 8989
 DEFAULT_RADARR_PORT: int = 7878
 DEFAULT_TIMEOUT: float = 30.0
+
+# `GET /release` waits on each indexer before it answers, which takes far longer than a normal request.
+RELEASE_TIMEOUT: float = 180.0
 
 # aiohttp-client-cache reads `expire_after=0` as "do not store this". Sonarr answers are either live
 # state or a write, and this wrapper keeps its own cache with hub invalidation, so an HTTP cache in
@@ -386,6 +395,7 @@ class SonarrAPI:
         *,
         params: Optional[dict[str, Any]] = None,
         json_body: Optional[dict[str, Any]] = None,
+        timeout: Optional[float] = None,  # noqa: ASYNC109 # aiohttp needs the number, `asyncio.timeout()` can't raise its limit.
     ) -> Any:
         """Make one request against the v3 API and return its decoded body.
 
@@ -407,6 +417,8 @@ class SonarrAPI:
             Query parameters, by default `None`.
         json_body : :class:`Optional[dict[str, Any]]`, optional
             A JSON object to send as the request body, by default `None`.
+        timeout : :class:`Optional[float]`, optional
+            The timeout in seconds for this request only, by default `None` for the client's timeout.
 
         Returns
         -------
@@ -429,7 +441,11 @@ class SonarrAPI:
         """
         url: str = f"{self.api_url}/{path.lstrip('/')}"
         headers: dict[str, str] = {"X-Api-Key": self._api_key, "Accept": "application/json"}
-        options: dict[str, Any] = {"params": params, "json": json_body, "headers": headers, "timeout": self._timeout}
+        request_timeout: aiohttp.ClientTimeout = self._timeout
+        if timeout is not None:
+            request_timeout = aiohttp.ClientTimeout(total=timeout)
+
+        options: dict[str, Any] = {"params": params, "json": json_body, "headers": headers, "timeout": request_timeout}
         if self._cache_aware:
             options["expire_after"] = _DO_NOT_CACHE
 
@@ -449,7 +465,7 @@ class SonarrAPI:
         except aiohttp.ClientError as error:
             raise SonarrConnectionError(self._safe(url), str(error)) from error
         except TimeoutError as error:
-            raise SonarrConnectionError(self._safe(url), f"The request timed out after {self._timeout.total}s.") from error
+            raise SonarrConnectionError(self._safe(url), f"The request timed out after {request_timeout.total}s.") from error
 
     def _error(self, status: int, url: str, body: _ErrorBody) -> SonarrError:
         """Returns the exception a refused response deserves, for the caller to raise."""
@@ -599,6 +615,52 @@ class SonarrAPI:
         except SonarrNotFoundError:
             return None
         return Episode(data=payload)
+
+    async def missing(self, *, monitored: bool = True, include_series: bool = True, page_size: int = 250) -> list[Episode]:
+        """Return the episodes that have aired and have no file.
+
+        Reads `GET /wanted/missing` a page at a time until Sonarr has no more to give.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        Parameters
+        ----------
+        monitored : :class:`bool`, optional
+            If `True`, only monitored episodes are returned, by default True.
+            - `False` returns the unmonitored episodes instead, Sonarr never returns both.
+        include_series : :class:`bool`, optional
+            If `True`, :attr:`Episode.series` is populated on each episode, by default True.
+        page_size : :class:`int`, optional
+            How many episodes to ask for per request, by default 250.
+
+        Returns
+        -------
+        :class:`list[Episode]`
+            The missing episodes, in the order Sonarr lists them.
+
+        """
+        params: dict[str, Any] = {
+            "page": 1,
+            "pageSize": page_size,
+            "monitored": str(monitored).lower(),
+            "includeSeries": str(include_series).lower(),
+        }
+        parsed: list[Episode] = []
+        total: int = 1
+        while len(parsed) < total:
+            payload: MissingPage = await self._request("GET", "wanted/missing", params=params)
+            records: list[EpisodePayload] = payload.get("records", [])
+            # An empty page means the list shrank while we were reading it.
+            if not records:
+                break
+
+            parsed.extend([Episode(data=entry) for entry in records])
+            total = payload.get("totalRecords", 0)
+            params["page"] += 1
+
+        LOGGER.debug("<%s.%s> | Missing episodes read | Count: %s", type(self).__name__, "missing", len(parsed))
+        return parsed
 
     async def find(self, term: str, *, limit: int = 25) -> list[Series]:
         """Search the *cached library* for a series by title.
@@ -781,7 +843,7 @@ class SonarrAPI:
             self._folders_fetched = time.monotonic()
         return self._folders_cache
 
-    async def queue(self, *, page_size: int = 50, include_series: bool = True) -> list[QueueRecord]:
+    async def queue(self, *, page_size: int = 50, include_series: bool = True, include_unknown: bool = False) -> list[QueueRecord]:
         """Return what Sonarr is downloading or importing right now.
 
         Never cached - a queue that is a minute old is worse than no queue, and it is the one endpoint
@@ -793,6 +855,9 @@ class SonarrAPI:
             How many records to ask for, by default 50.
         include_series : :class:`bool`, optional
             Ask Sonarr to embed the series on each record, by default True.
+        include_unknown : :class:`bool`, optional
+            Also return the downloads Sonarr could not match to a series, by default False.
+            - :attr:`QueueRecord.series_id` is 0 on those records.
 
         Returns
         -------
@@ -804,10 +869,120 @@ class SonarrAPI:
             "page": 1,
             "pageSize": page_size,
             self._queue_include_param: str(include_series).lower(),
-            self._queue_unknown_param: "false",
+            self._queue_unknown_param: str(include_unknown).lower(),
         }
         payload: QueuePage = await self._request("GET", "queue", params=params)
         return [QueueRecord(data=entry) for entry in payload.get("records", [])]
+
+    async def delete_queue_item(
+        self,
+        queue_id: int,
+        *,
+        remove_from_client: bool = True,
+        blocklist: bool = False,
+        skip_redownload: bool = False,
+        change_category: bool = False,
+    ) -> None:
+        """Remove one record from the queue.
+
+        A season pack is a single download with a record per episode. Removing a record of the pack
+        removes the download, and the pack's other records go with it.
+
+        .. warning::
+            `remove_from_client` also deletes the download and its data from the download client.
+            That is not recoverable through Sonarr.
+
+        Parameters
+        ----------
+        queue_id : :class:`int`
+            The ID of the queue record, :attr:`QueueRecord.id`.
+        remove_from_client : :class:`bool`, optional
+            Also remove the download and its data from the download client, by default True.
+        blocklist : :class:`bool`, optional
+            Stop Sonarr from grabbing this release again, by default False.
+        skip_redownload : :class:`bool`, optional
+            With `blocklist`, stop Sonarr from searching for a replacement, by default False.
+        change_category : :class:`bool`, optional
+            Move the download to the client's post-import category in place of removing it, by default False.
+            - Used when `remove_from_client` is False and the client has a post-import category set.
+
+        Raises
+        ------
+        SonarrNotFoundError
+            If the queue has no record with this ID.
+
+        """
+        params: dict[str, str] = {
+            "removeFromClient": str(remove_from_client).lower(),
+            "blocklist": str(blocklist).lower(),
+            "skipRedownload": str(skip_redownload).lower(),
+            "changeCategory": str(change_category).lower(),
+        }
+        await self._request("DELETE", f"queue/{queue_id}", params=params)
+        LOGGER.info(
+            "<%s.%s> | Removed | Id: %s | Removed from client: %s | Blocklisted: %s",
+            type(self).__name__,
+            "delete_queue_item",
+            queue_id,
+            remove_from_client,
+            blocklist,
+        )
+
+    async def releases(
+        self,
+        *,
+        episode_id: Optional[int] = None,
+        series_id: Optional[int] = None,
+        season_number: Optional[int] = None,
+        timeout: float = RELEASE_TIMEOUT,  # noqa: ASYNC109 # aiohttp needs the number, `asyncio.timeout()` can't raise its limit.
+    ) -> list[Release]:
+        """Return what the indexers have for an episode or a season, with Sonarr's verdict on each release.
+
+        This is the search behind the Interactive Search button. Nothing is grabbed.
+        :attr:`Release.rejections` holds the reasons Sonarr would not grab a release by itself.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        .. warning::
+            One call can take a minute or more, because Sonarr waits on each indexer before it answers.
+
+        Parameters
+        ----------
+        episode_id : :class:`Optional[int]`, optional
+            The Sonarr ID of the episode to search for, by default `None`.
+        series_id : :class:`Optional[int]`, optional
+            The Sonarr ID of the series to search a season of, by default `None`.
+            - Used together with `season_number`, and ignored when `episode_id` is given.
+        season_number : :class:`Optional[int]`, optional
+            The season to search for, by default `None`.
+        timeout : :class:`float`, optional
+            The timeout in seconds for the search, by default :data:`RELEASE_TIMEOUT`.
+
+        Returns
+        -------
+        :class:`list[Release]`
+            The releases, in the order Sonarr ranks them.
+
+        Raises
+        ------
+        ValueError
+            If neither `episode_id` nor both `series_id` and `season_number` were given.
+        SonarrConnectionError
+            If the search ran longer than `timeout`.
+
+        """
+        params: dict[str, Any]
+        if episode_id is not None:
+            params = {"episodeId": episode_id}
+        elif series_id is not None and season_number is not None:
+            params = {"seriesId": series_id, "seasonNumber": season_number}
+        else:
+            msg = "You must provide an `episode_id`, or a `series_id` with a `season_number`."
+            raise ValueError(msg)
+
+        payload: list[ReleasePayload] = await self._request("GET", "release", params=params, timeout=timeout)
+        return [Release(data=entry) for entry in payload]
 
     async def send_command(self, name: CommandName, **fields: Any) -> Command:
         """Queue one of Sonarr's own commands.
@@ -1097,6 +1272,37 @@ class RadarrAPI(SonarrAPI):
 
         """
         msg = "Radarr manages movies, which have no episodes; `get_episode` is Sonarr only."
+        raise NotImplementedError(msg)
+
+    async def missing(self, *, monitored: bool = True, include_series: bool = True, page_size: int = 250) -> list[Episode]:
+        """Not available on Radarr yet, because a missing movie is not an :class:`Episode`.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Radarr's `wanted/missing` returns movies, which this wrapper does not read yet.
+
+        """
+        msg = "`missing` is Sonarr only. Radarr's missing movies are not read by this wrapper yet."
+        raise NotImplementedError(msg)
+
+    async def releases(
+        self,
+        *,
+        episode_id: Optional[int] = None,
+        series_id: Optional[int] = None,
+        season_number: Optional[int] = None,
+        timeout: float = RELEASE_TIMEOUT,  # noqa: ASYNC109 # aiohttp needs the number, `asyncio.timeout()` can't raise its limit.
+    ) -> list[Release]:
+        """Not available on Radarr yet, because a movie search takes a movie ID.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Radarr's release search is keyed on a movie, which this wrapper does not send yet.
+
+        """
+        msg = "`releases` is Sonarr only. Radarr's release search is not sent by this wrapper yet."
         raise NotImplementedError(msg)
 
     async def add_movie(

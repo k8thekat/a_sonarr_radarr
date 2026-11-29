@@ -36,6 +36,7 @@ if TYPE_CHECKING:
         ImagePayload,
         QualityProfilePayload,
         QueueRecordPayload,
+        ReleasePayload,
         RootFolderPayload,
         SeasonPayload,
         SeriesPayload,
@@ -50,6 +51,7 @@ if TYPE_CHECKING:
         QualityProfilePayload,
         RootFolderPayload,
         QueueRecordPayload,
+        ReleasePayload,
         SystemStatusPayload,
         HealthPayload,
         DiskSpacePayload,
@@ -65,6 +67,7 @@ __all__ = (
     "Health",
     "QualityProfile",
     "QueueRecord",
+    "Release",
     "RootFolder",
     "Season",
     "Series",
@@ -152,7 +155,7 @@ class Generic:
 
     def __repr__(self) -> str:
         keys: tuple[str, ...] = self._repr_keys or tuple(sorted(self._raw))
-        body: str = "\n".join(f"{key}: {getattr(self, key, self._raw.get(key))}" for key in keys)  # type: ignore[attr-defined]
+        body: str = "\n".join(f"{key}: {getattr(self, key, self._raw.get(key))}" for key in keys)
         return f"\n\n__{self.__class__.__name__}__\n{body}\n"
 
     def to_json(self) -> PayloadAlias:
@@ -431,6 +434,10 @@ class Episode(Generic):
         file_data: Optional[EpisodeFilePayload] = data.get("episodeFile")
         self.file: Optional[EpisodeFile] = EpisodeFile(data=file_data) if file_data is not None else None
 
+        # Only `/wanted/missing` embeds the series, and only when it was asked to.
+        series_data: Optional[SeriesPayload] = data.get("series")
+        self.series: Optional[Series] = Series(data=series_data) if series_data is not None else None
+
     @property
     def code(self) -> str:
         """Returns the `S01E05` style code Sonarr numbers the episode by; a special is season zero."""
@@ -491,6 +498,8 @@ class QueueRecord(Generic):
         super().__init__(data)
         self.id: int = data.get("id", 0)
         self.series_id: int = data.get("seriesId", 0)
+        self.episode_id: int = data.get("episodeId", 0)
+        self.season_number: int = data.get("seasonNumber", 0)
         self.title: str = data.get("title", "Unknown")
         self.status: str = data.get("status", "unknown")
         self.size: float = data.get("size", 0.0)
@@ -503,6 +512,17 @@ class QueueRecord(Generic):
         self.tracked_download_state: Optional[str] = data.get("trackedDownloadState")
         self.tracked_download_status: Optional[str] = data.get("trackedDownloadStatus")
         self.estimated_completion_time: Optional[datetime.datetime] = to_datetime(data.get("estimatedCompletionTime"))
+        self.added: Optional[datetime.datetime] = to_datetime(data.get("added"))
+        self.output_path: Optional[str] = data.get("outputPath")
+        self.episode_has_file: bool = data.get("episodeHasFile", False)
+
+        # A season pack is a single download with a queue record per episode, they share this ID.
+        self.download_id: Optional[str] = data.get("downloadId")
+
+        # Why Sonarr is holding the record, as the web panel lists it under the warning icon.
+        self.status_messages: list[str] = []
+        for entry in data.get("statusMessages", []):
+            self.status_messages.extend(entry.get("messages", []))
 
     @property
     def progress(self) -> float:
@@ -524,6 +544,71 @@ class QueueRecord(Generic):
     def stalled(self) -> bool:
         """Whether this item needs a person to look at it rather than time to pass."""
         return bool(self.error_message) or self.tracked_download_status in {"warning", "error"}
+
+
+class Release(Generic):
+    """One search result from an indexer, with the verdict Sonarr reached on it.
+
+    .. note::
+        Sonarr only. :class:`RadarrAPI` never returns a release.
+
+    """
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("title", "indexer", "quality", "approved", "rejections")
+
+    def __init__(self, data: ReleasePayload) -> None:
+        super().__init__(data)
+        self.guid: str = data.get("guid", "")
+        self.title: str = data.get("title", "Unknown")
+        self.series_title: Optional[str] = data.get("seriesTitle")
+        self.indexer_id: int = data.get("indexerId", 0)
+        self.indexer: Optional[str] = data.get("indexer")
+        self.protocol: Optional[str] = data.get("protocol")
+        self.size: int = data.get("size", 0)
+        self.age: int = data.get("age", 0)
+        self.seeders: Optional[int] = data.get("seeders")
+        self.leechers: Optional[int] = data.get("leechers")
+        self.release_group: Optional[str] = data.get("releaseGroup")
+        self.info_url: Optional[str] = data.get("infoUrl")
+        self.publish_date: Optional[datetime.datetime] = to_datetime(data.get("publishDate"))
+
+        # What Sonarr parsed out of the title.
+        # The `mapped_` values are the series and episodes Sonarr matched the title to.
+        # They stay empty when Sonarr could not place the title.
+        self.full_season: bool = data.get("fullSeason", False)
+        self.season_number: int = data.get("seasonNumber", 0)
+        self.episode_numbers: list[int] = list(data.get("episodeNumbers", []))
+        self.absolute_episode_numbers: list[int] = list(data.get("absoluteEpisodeNumbers", []))
+        self.mapped_series_id: Optional[int] = data.get("mappedSeriesId")
+        self.mapped_season_number: Optional[int] = data.get("mappedSeasonNumber")
+        self.mapped_episode_numbers: list[int] = list(data.get("mappedEpisodeNumbers") or [])
+        self.absolute_numbering: bool = data.get("isAbsoluteNumbering", False)
+        self.special: bool = data.get("special", False)
+
+        # `quality` nests the same way it does on an `EpisodeFile`.
+        quality: dict[str, Any] = dict(data.get("quality", {}))
+        self.quality: str = dict(quality.get("quality", {})).get("name", "Unknown")
+        self.languages: list[str] = [entry.get("name", "Unknown") for entry in data.get("languages", [])]
+        self.custom_formats: list[str] = [entry.get("name", "Unknown") for entry in data.get("customFormats", [])]
+        self.custom_format_score: int = data.get("customFormatScore", 0)
+
+        self.approved: bool = data.get("approved", False)
+        self.rejected: bool = data.get("rejected", False)
+        self.temporarily_rejected: bool = data.get("temporarilyRejected", False)
+        self.download_allowed: bool = data.get("downloadAllowed", False)
+
+        # Sonarr 4.0 sends each rejection as a plain string, newer builds send an object.
+        self.rejections: list[str] = []
+        for entry in data.get("rejections", []):
+            if isinstance(entry, str):
+                self.rejections.append(entry)
+            else:
+                self.rejections.append(entry.get("message") or entry.get("reason", "Unknown"))
+
+    @property
+    def size_display(self) -> str:
+        """Returns `size` humanised."""
+        return to_size(self.size)
 
 
 class SystemStatus(Generic):
