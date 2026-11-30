@@ -673,6 +673,145 @@ class ReleaseProfilePayload(TypedDict):
     tags: list[int]
 
 
+class DownloadClientPayload(TypedDict):
+    """One download client from `GET /downloadclient`.
+
+    `removeCompletedDownloads` is the switch that has Sonarr take a finished download out of the
+    client once the client reports it stopped, which for a torrent is after its seed limits.
+    """
+
+    id: int
+    name: str
+    enable: bool
+    # `torrent` or `usenet`.
+    protocol: str
+    priority: int
+    removeCompletedDownloads: bool
+    removeFailedDownloads: bool
+    # The kind of client. `Transmission` and `Nzbget` are the ones seen.
+    implementation: str
+    implementationName: str
+    configContract: str
+    infoLink: str
+    tags: list[int]
+    fields: list[ProviderField]
+
+
+class ManualImportPayload(TypedDict):
+    """One file inside a finished download, from `GET /manualimport`, with the episode Sonarr matched it to.
+
+    Sonarr leaves `series` and `episodes` out of a file it could not match, `releaseGroup` out of a
+    file name without a group, and `folderName` out of a download that is a single file.
+    `rejections` holds the reasons the automatic import turned the file down, a `ManualImport`
+    command imports the file anyway.
+
+    Sonarr 4.0.20 answers a `downloadId` that is still downloading with a 500.
+    """
+
+    id: int
+    path: str
+    relativePath: str
+    folderName: NotRequired[str]
+    name: str
+    size: int
+    series: NotRequired[SeriesPayload]
+    seasonNumber: NotRequired[int]
+    episodes: NotRequired[list[EpisodePayload]]
+    releaseGroup: NotRequired[str]
+    quality: QualityModel
+    languages: list[LanguagePayload]
+    qualityWeight: int
+    downloadId: NotRequired[str]
+    customFormats: list[CustomFormatRef]
+    customFormatScore: int
+    indexerFlags: int
+    # `singleEpisode`, `multiEpisode`, `seasonPack` or `unknown`.
+    releaseType: str
+    rejections: list[ReleaseRejection]
+
+
+class ManualImportFile(TypedDict):
+    """One entry of `files` in the body of a `ManualImport` command, built from a :class:`ManualImportPayload`."""
+
+    path: str
+    folderName: NotRequired[str]
+    seriesId: int
+    episodeIds: list[int]
+    quality: QualityModel
+    languages: list[LanguagePayload]
+    releaseGroup: NotRequired[str]
+    indexerFlags: int
+    releaseType: NotRequired[str]
+    downloadId: NotRequired[str]
+
+
+class HistoryRecordPayload(TypedDict):
+    """One event from `GET /history`.
+
+    `eventType` is `grabbed`, `downloadFolderImported`, `downloadFailed`, `episodeFileDeleted`,
+    `episodeFileRenamed` or `downloadIgnored`. The keys of `data` change with the event, a grab holds
+    `indexer`, `releaseSource` and `downloadClient`, an import holds `droppedPath` and `importedPath`.
+    `series` and `episode` come with `includeSeries` and `includeEpisode`.
+    """
+
+    id: int
+    episodeId: int
+    seriesId: int
+    sourceTitle: str
+    languages: list[LanguagePayload]
+    quality: QualityModel
+    customFormats: list[CustomFormatRef]
+    customFormatScore: int
+    qualityCutoffNotMet: bool
+    date: str
+    downloadId: NotRequired[str]
+    eventType: str
+    data: dict[str, Union[str, None]]
+    episode: NotRequired[EpisodePayload]
+    series: NotRequired[SeriesPayload]
+
+
+class HistoryPage(TypedDict):
+    """A page of `GET /history`, newest first when sorted by `date` descending."""
+
+    page: int
+    pageSize: int
+    totalRecords: int
+    sortKey: NotRequired[str]
+    sortDirection: NotRequired[str]
+    records: list[HistoryRecordPayload]
+
+
+class MediaManagementPayload(TypedDict):
+    """The answer of `GET /config/mediamanagement`, the settings under Settings > Media Management.
+
+    An empty `recycleBin` means a replaced or deleted episode file is removed for good.
+    """
+
+    id: int
+    autoUnmonitorPreviouslyDownloadedEpisodes: bool
+    recycleBin: str
+    recycleBinCleanupDays: int
+    # `preferAndUpgrade`, `doNotUpgrade` or `doNotPrefer`.
+    downloadPropersAndRepacks: str
+    createEmptySeriesFolders: bool
+    deleteEmptyFolders: bool
+    fileDate: str
+    rescanAfterRefresh: str
+    setPermissionsLinux: bool
+    chmodFolder: str
+    chownGroup: str
+    episodeTitleRequired: str
+    skipFreeSpaceCheckWhenImporting: bool
+    minimumFreeSpaceWhenImporting: int
+    copyUsingHardlinks: bool
+    useScriptImport: bool
+    scriptImportPath: str
+    importExtraFiles: bool
+    extraFileExtensions: str
+    enableMediaInfo: bool
+
+
 class LogRecordPayload(TypedDict):
     """One line of Sonarr's own log, from the `records` of `GET /log`."""
 

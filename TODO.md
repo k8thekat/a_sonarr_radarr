@@ -13,6 +13,8 @@
 - `missing()` and `releases()` for Radarr. Radarr's `wanted/missing` returns movies and its release
   search takes a `movieId`.
 - Capture `wanted/missing` and `release` into `.responses/` from a live instance.
+- `downloadclient`, `manualimport`, `history` and `config/mediamanagement` are typed in `_types.py`
+  but have no method. A `manual_import()` would also need the `ManualImport` command.
 
 **Packaging**
 - Not on PyPI yet; `Kuma_Kuma` consumes it as an editable install.
