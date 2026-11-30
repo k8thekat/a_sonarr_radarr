@@ -10,14 +10,20 @@
   but not exposed as methods.
 - The hub carries `queue` messages, so a queue cache with the same invalidation as the library is
   possible; only `series` is applied in place today.
-- `missing()` and `releases()` for Radarr. Radarr's `wanted/missing` returns movies and its release
-  search takes a `movieId`.
 - Capture `wanted/missing` and `release` into `.responses/` from a live instance.
-- `downloadclient`, `manualimport`, `history` and `config/mediamanagement` are typed in `_types.py`
-  but have no method. A `manual_import()` would also need the `ManualImport` command.
+- `manual_import()`, `import_files()` and `parse()` for Radarr. Radarr matches a file or a title to a
+  movie, and its `ManualImport` command takes a `movieId`.
+- The `downloadIgnored` history event. No instance has sent it, so its filter number is unconfirmed.
+- ⚠️ `Series.__eq__` and `Series.__hash__` compare on `tvdb_id` alone. A Radarr movie has no TVDB ID, so
+  each movie compares equal to the next and a `set()` of movies collapses to a single movie.
+  `Series.tmdb_id` is there to compare on as well.
 
 **Packaging**
 - Not on PyPI yet; `Kuma_Kuma` consumes it as an editable install.
-- The release workflow has never run here.
+- The name `a_sonarr_radarr` is free on PyPI.
+- The sdist and the wheel build and pass `twine check` locally. The release workflow has never run here.
+- The first release needs a trusted publisher set up on PyPI for `build.yml` and the `release` environment.
+- ⚠️ PyPI already has a project named `asr`, and that project installs an `asr` package too. With the
+  two installed together one `asr` overwrites the other, so the short alias needs a decision before a release.
 - 🗨 `aiohttp_client_cache` is detected by duck typing rather than imported, so it stays out of
   `dependencies`. Revisit if a real cache integration is wanted.

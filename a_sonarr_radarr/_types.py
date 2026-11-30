@@ -103,6 +103,8 @@ class QualityPayload(TypedDict):
     name: str
     source: NotRequired[str]
     resolution: NotRequired[int]
+    # Radarr only, `remux` on a remux and `none` on most qualities.
+    modifier: NotRequired[str]
 
 
 class QualityRevision(TypedDict):
@@ -118,9 +120,27 @@ class QualityModel(TypedDict):
     revision: NotRequired[QualityRevision]
 
 
-class RatingsPayload(TypedDict):
+class RatingSource(TypedDict):
+    """One site's rating of a movie, an entry of Radarr's `ratings`. `type` is `user` or `critic`."""
+
     votes: int
     value: float
+    type: str
+
+
+class RatingsPayload(TypedDict):
+    """`ratings` on a series or a movie.
+
+    Sonarr sends a single `votes` and `value`. Radarr sends a rating per site in their place.
+    """
+
+    votes: NotRequired[int]
+    value: NotRequired[float]
+    imdb: NotRequired[RatingSource]
+    tmdb: NotRequired[RatingSource]
+    metacritic: NotRequired[RatingSource]
+    rottenTomatoes: NotRequired[RatingSource]
+    trakt: NotRequired[RatingSource]
 
 
 class AlternateTitle(TypedDict):
@@ -129,6 +149,10 @@ class AlternateTitle(TypedDict):
     sceneSeasonNumber: NotRequired[int]
     sceneOrigin: NotRequired[str]
     comment: NotRequired[str]
+    # Radarr only.
+    id: NotRequired[int]
+    movieMetadataId: NotRequired[int]
+    sourceType: NotRequired[str]
 
 
 class SeasonStatistics(TypedDict):
@@ -152,13 +176,15 @@ class SeasonPayload(TypedDict):
 class SeriesStatistics(TypedDict):
     """Library-only totals; a `series/lookup` result has these zeroed or absent."""
 
-    seasonCount: int
-    episodeFileCount: int
-    episodeCount: int
-    totalEpisodeCount: int
+    # Radarr sends `movieFileCount`, `sizeOnDisk` and `releaseGroups` only.
+    seasonCount: NotRequired[int]
+    episodeFileCount: NotRequired[int]
+    episodeCount: NotRequired[int]
+    totalEpisodeCount: NotRequired[int]
     sizeOnDisk: int
-    percentOfEpisodes: float
+    percentOfEpisodes: NotRequired[float]
     releaseGroups: NotRequired[list[str]]
+    movieFileCount: NotRequired[int]
 
 
 class AddOptions(TypedDict):
@@ -181,7 +207,8 @@ class SeriesPayload(TypedDict):
 
     id: Required[int]
     title: Required[str]
-    tvdbId: Required[int]
+    # A Radarr movie has no `tvdbId`, a movie is keyed on `tmdbId`.
+    tvdbId: NotRequired[int]
     titleSlug: Required[str]
     sortTitle: NotRequired[str]
     cleanTitle: NotRequired[str]
@@ -221,6 +248,29 @@ class SeriesPayload(TypedDict):
     qualityProfileId: NotRequired[int]
     languageProfileId: NotRequired[int]
     addOptions: NotRequired[AddOptions]
+
+    # The keys below are on a Radarr movie only.
+    originalTitle: NotRequired[str]
+    secondaryYear: NotRequired[int]
+    secondaryYearSourceId: NotRequired[int]
+    sizeOnDisk: NotRequired[int]
+    inCinemas: NotRequired[str]
+    physicalRelease: NotRequired[str]
+    digitalRelease: NotRequired[str]
+    releaseDate: NotRequired[str]
+    lastSearchTime: NotRequired[str]
+    website: NotRequired[str]
+    youTubeTrailerId: NotRequired[str]
+    studio: NotRequired[str]
+    folderName: NotRequired[str]
+    popularity: NotRequired[float]
+    collection: NotRequired[MovieCollection]
+    # `announced`, `inCinemas` or `released`, the point from which Radarr searches for the movie.
+    minimumAvailability: NotRequired[str]
+    # Whether the movie has reached its `minimumAvailability`.
+    isAvailable: NotRequired[bool]
+    movieFileId: NotRequired[int]
+    movieFile: NotRequired[MovieFilePayload]
 
 
 class MediaInfoPayload(TypedDict):
@@ -287,6 +337,34 @@ class EpisodeFilePayload(TypedDict):
     customFormatScore: NotRequired[int]
     indexerFlags: NotRequired[int]
     releaseType: NotRequired[str]
+    qualityCutoffNotMet: NotRequired[bool]
+
+
+class MovieCollection(TypedDict):
+    """The collection a Radarr movie belongs to, by its title and TMDB ID."""
+
+    title: str
+    tmdbId: int
+
+
+class MovieFilePayload(TypedDict):
+    """The file on disk backing a Radarr movie, `movieFile` on a movie that has a file."""
+
+    id: Required[int]
+    movieId: NotRequired[int]
+    relativePath: NotRequired[str]
+    path: NotRequired[str]
+    originalFilePath: NotRequired[str]
+    size: NotRequired[int]
+    dateAdded: NotRequired[str]
+    sceneName: NotRequired[str]
+    releaseGroup: NotRequired[str]
+    edition: NotRequired[str]
+    quality: NotRequired[QualityModel]
+    mediaInfo: NotRequired[MediaInfoPayload]
+    languages: NotRequired[list[LanguagePayload]]
+    customFormatScore: NotRequired[int]
+    indexerFlags: NotRequired[int]
     qualityCutoffNotMet: NotRequired[bool]
 
 
@@ -371,6 +449,8 @@ class QueueRecordPayload(TypedDict):
     seriesId: NotRequired[int]
     episodeId: NotRequired[int]
     seasonNumber: NotRequired[int]
+    # Radarr only, in place of `seriesId` and `episodeId`.
+    movieId: NotRequired[int]
     languages: NotRequired[list[LanguagePayload]]
     quality: NotRequired[QualityModel]
     customFormats: NotRequired[list[CustomFormatRef]]
@@ -393,6 +473,10 @@ class QueueRecordPayload(TypedDict):
     indexer: NotRequired[str]
     outputPath: NotRequired[str]
     episodeHasFile: NotRequired[bool]
+    # The series and episode, or on Radarr the movie, when the queue was asked to embed them.
+    series: NotRequired[SeriesPayload]
+    episode: NotRequired[EpisodePayload]
+    movie: NotRequired[SeriesPayload]
 
 
 class QueuePage(TypedDict):
@@ -415,6 +499,17 @@ class MissingPage(TypedDict):
     sortKey: NotRequired[str]
     sortDirection: NotRequired[str]
     records: list[EpisodePayload]
+
+
+class MissingMoviePage(TypedDict):
+    """One page of Radarr's `GET /wanted/missing`, the monitored movies that have no file."""
+
+    page: int
+    pageSize: int
+    totalRecords: int
+    sortKey: NotRequired[str]
+    sortDirection: NotRequired[str]
+    records: list[SeriesPayload]
 
 
 class ReleaseRejection(TypedDict):
@@ -448,6 +543,9 @@ class ReleasePayload(TypedDict):
 
     `quality` nests the same way it does on an episode file. `rejections` is an array of plain strings
     on Sonarr 4.0 and an array of :class:`ReleaseRejection` objects on newer builds.
+
+    Radarr answers `GET /release` with the same shape. A movie release holds `movieTitles`,
+    `mappedMovieId`, `tmdbId` and `edition`, and none of the series and episode keys.
     """
 
     guid: Required[str]
@@ -461,17 +559,25 @@ class ReleasePayload(TypedDict):
     ageMinutes: NotRequired[float]
     publishDate: NotRequired[str]
     infoUrl: NotRequired[str]
+    commentUrl: NotRequired[str]
     downloadUrl: NotRequired[str]
+    magnetUrl: NotRequired[str]
     infoHash: NotRequired[str]
     seeders: NotRequired[int]
     leechers: NotRequired[int]
-    indexerFlags: NotRequired[int]
+    # A number on Sonarr, a list of flag names such as `G_Freeleech` on Radarr 5.14.
+    indexerFlags: NotRequired[Union[int, list[str]]]
     releaseGroup: NotRequired[str]
     releaseHash: NotRequired[str]
     seriesTitle: NotRequired[str]
     tvdbId: NotRequired[int]
     tvRageId: NotRequired[int]
-    imdbId: NotRequired[str]
+    # Radarr sends the IMDb ID as a number without the `tt`.
+    imdbId: NotRequired[Union[str, int]]
+    tmdbId: NotRequired[int]
+    movieTitles: NotRequired[list[str]]
+    mappedMovieId: NotRequired[int]
+    edition: NotRequired[str]
     quality: NotRequired[QualityModel]
     qualityWeight: NotRequired[int]
     languages: NotRequired[list[LanguagePayload]]
@@ -525,6 +631,7 @@ class ProviderFieldOption(TypedDict):
     name: str
     order: int
     hint: NotRequired[str]
+    dividerAfter: NotRequired[bool]
 
 
 class ProviderField(TypedDict):
@@ -752,11 +859,15 @@ class HistoryRecordPayload(TypedDict):
     `episodeFileRenamed` or `downloadIgnored`. The keys of `data` change with the event, a grab holds
     `indexer`, `releaseSource` and `downloadClient`, an import holds `droppedPath` and `importedPath`.
     `series` and `episode` come with `includeSeries` and `includeEpisode`.
+
+    Radarr sends `movieId` in place of `seriesId` and `episodeId`, `movie` with `includeMovie`, and
+    names the file events `movieFileDeleted` and `movieFileRenamed`.
     """
 
     id: int
-    episodeId: int
-    seriesId: int
+    episodeId: NotRequired[int]
+    seriesId: NotRequired[int]
+    movieId: NotRequired[int]
     sourceTitle: str
     languages: list[LanguagePayload]
     quality: QualityModel
@@ -769,6 +880,7 @@ class HistoryRecordPayload(TypedDict):
     data: dict[str, Union[str, None]]
     episode: NotRequired[EpisodePayload]
     series: NotRequired[SeriesPayload]
+    movie: NotRequired[SeriesPayload]
 
 
 class HistoryPage(TypedDict):
@@ -786,22 +898,27 @@ class MediaManagementPayload(TypedDict):
     """The answer of `GET /config/mediamanagement`, the settings under Settings > Media Management.
 
     An empty `recycleBin` means a replaced or deleted episode file is removed for good.
+    Radarr names the episode and series keys after movies, and adds two keys.
     """
 
     id: int
-    autoUnmonitorPreviouslyDownloadedEpisodes: bool
+    autoUnmonitorPreviouslyDownloadedEpisodes: NotRequired[bool]
+    autoUnmonitorPreviouslyDownloadedMovies: NotRequired[bool]
     recycleBin: str
     recycleBinCleanupDays: int
     # `preferAndUpgrade`, `doNotUpgrade` or `doNotPrefer`.
     downloadPropersAndRepacks: str
-    createEmptySeriesFolders: bool
+    createEmptySeriesFolders: NotRequired[bool]
+    createEmptyMovieFolders: NotRequired[bool]
     deleteEmptyFolders: bool
     fileDate: str
     rescanAfterRefresh: str
     setPermissionsLinux: bool
     chmodFolder: str
     chownGroup: str
-    episodeTitleRequired: str
+    episodeTitleRequired: NotRequired[str]
+    autoRenameFolders: NotRequired[bool]
+    pathsDefaultStatic: NotRequired[bool]
     skipFreeSpaceCheckWhenImporting: bool
     minimumFreeSpaceWhenImporting: int
     copyUsingHardlinks: bool

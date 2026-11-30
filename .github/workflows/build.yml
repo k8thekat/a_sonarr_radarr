@@ -1,7 +1,7 @@
 name: build
 
 on:
-  # If we push to main we will make our sdist.
+  # If we push to main we will make our sdist and wheel.
   push:
     branches: [ main ]
   # This only fires when we generate a release.
@@ -11,17 +11,22 @@ on:
 jobs:
   
   make-sdist:
-    name: Make source distribution
+    name: Make source distribution and wheel
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
 
-    - run: pipx run build --sdist
+    # The package is pure Python, so one wheel serves each platform.
+    - run: pipx run build
+
+    - run: pipx run twine check dist/*
 
     - uses: actions/upload-artifact@v4
       with:
         name: artifact-source-dist
-        path: "./**/dist/*.tar.gz"
+        path: |
+          ./**/dist/*.tar.gz
+          ./**/dist/*.whl
         
   upload_pypi:
     if: ${{github.event.release}}

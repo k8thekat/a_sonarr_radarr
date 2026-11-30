@@ -23,7 +23,7 @@ from __future__ import annotations
 __title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
-__version__ = "1.2.0.dev1"
+__version__ = "1.2.0.dev2"
 __credits__ = "The Sonarr and Radarr teams"
 
 import asyncio
@@ -34,18 +34,22 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, NamedTuple, Optional, 
 import aiohttp
 
 from ._enums import *
-from ._enums import CommandName, MonitorType, SignalRAction, SignalRMessage
+from ._enums import CommandName, HistoryEvent, MonitorType, SignalRAction, SignalRMessage
 from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, affecting, verdict
 from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
 from .modules import (
     Command,
     CustomFormat,
     DiskSpace,
+    DownloadClient,
     Episode,
     EpisodeFile,
     Health,
+    HistoryRecord,
     Indexer,
     LogRecord,
+    ManualImportItem,
+    MediaManagement,
     ParseResult,
     QualityDefinition,
     QualityProfile,
@@ -69,12 +73,19 @@ if TYPE_CHECKING:
         CommandPayload,
         CustomFormatPayload,
         DiskSpacePayload,
+        DownloadClientPayload,
         EpisodePayload,
         ErrorPayload,
         HealthPayload,
+        HistoryPage,
+        HistoryRecordPayload,
         IndexerPayload,
         LogPage,
         LogRecordPayload,
+        ManualImportFile,
+        ManualImportPayload,
+        MediaManagementPayload,
+        MissingMoviePage,
         MissingPage,
         ParsePayload,
         QualityDefinitionPayload,
@@ -103,8 +114,13 @@ if TYPE_CHECKING:
         list[RootFolderPayload],
         QueuePage,
         MissingPage,
+        MissingMoviePage,
         list[ReleasePayload],
         list[IndexerPayload],
+        list[DownloadClientPayload],
+        list[ManualImportPayload],
+        HistoryPage,
+        MediaManagementPayload,
         list[ReleaseProfilePayload],
         list[CustomFormatPayload],
         list[QualityDefinitionPayload],
@@ -145,11 +161,16 @@ __all__ = (
     "CoverType",
     "CustomFormat",
     "DiskSpace",
+    "DownloadClient",
     "Episode",
     "EpisodeFile",
     "Health",
+    "HistoryEvent",
+    "HistoryRecord",
     "Indexer",
     "LogRecord",
+    "ManualImportItem",
+    "MediaManagement",
     "MonitorType",
     "ParseResult",
     "QualityDefinition",
@@ -226,6 +247,16 @@ class SonarrAPI:
     _queue_include_param: ClassVar[str] = "includeSeries"
     _queue_unknown_param: ClassVar[str] = "includeUnknownSeriesItems"
     _delete_exclusion_param: ClassVar[str] = "addImportListExclusion"
+    _history_include_params: ClassVar[tuple[str, ...]] = ("includeSeries", "includeEpisode")
+    _history_id_param: ClassVar[str] = "seriesIds"
+    # The number `GET /history` filters an event by, each read off a live Sonarr 4.0.20.
+    _history_events: ClassVar[dict[HistoryEvent, int]] = {
+        HistoryEvent.grabbed: 1,
+        HistoryEvent.download_folder_imported: 3,
+        HistoryEvent.download_failed: 4,
+        HistoryEvent.episode_file_deleted: 5,
+        HistoryEvent.episode_file_renamed: 6,
+    }
     _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.series
     _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.episode_file
     _hub_file_id_key: ClassVar[str] = "seriesId"
@@ -568,6 +599,79 @@ class SonarrAPI:
 
         return parsed[:limit]
 
+    async def history(
+        self,
+        *,
+        event: Optional[HistoryEvent] = None,
+        series_id: Optional[int] = None,
+        download_id: Optional[str] = None,
+        include_series: bool = True,
+        limit: int = 250,
+        page_size: int = 250,
+    ) -> list[HistoryRecord]:
+        """Return the newest events of the history, the grabs, imports, failed downloads and file changes.
+
+        Reads `GET /history` a page at a time until `limit` events are read or the history runs out.
+
+        .. note::
+            On :class:`RadarrAPI` the events are about movies, `series_id` takes the ID of a movie and
+            :attr:`HistoryRecord.series` holds the movie.
+
+        Parameters
+        ----------
+        event : :class:`Optional[HistoryEvent]`, optional
+            Only return this kind of event, by default `None` for every event.
+        series_id : :class:`Optional[int]`, optional
+            Only return the events of this series, by default `None` for every series.
+        download_id : :class:`Optional[str]`, optional
+            Only return the events of this download, by default `None`.
+            - The ID is :attr:`QueueRecord.download_id`, a grab and its import share it.
+        include_series : :class:`bool`, optional
+            If `True`, :attr:`HistoryRecord.series` and :attr:`HistoryRecord.episode` are populated, by default True.
+        limit : :class:`int`, optional
+            The most events to return, by default 250.
+        page_size : :class:`int`, optional
+            How many events to ask for per request, by default 250.
+
+        Returns
+        -------
+        :class:`list[HistoryRecord]`
+            The events, newest first.
+
+        Raises
+        ------
+        ValueError
+            If `event` names something this app never records, such as `movie_file_deleted` on Sonarr.
+
+        """
+        params: dict[str, Any] = {"page": 1, "pageSize": page_size, "sortKey": "date", "sortDirection": "descending"}
+        for name in self._history_include_params:
+            params[name] = str(include_series).lower()
+        if event is not None:
+            if event not in self._history_events:
+                msg = f"`{event.value}` is not a history event of {type(self).__name__}."
+                raise ValueError(msg)
+            params["eventType"] = self._history_events[event]
+        if series_id is not None:
+            params[self._history_id_param] = series_id
+        if download_id is not None:
+            params["downloadId"] = download_id
+
+        parsed: list[HistoryRecord] = []
+        total: int = 1
+        while len(parsed) < min(limit, total):
+            payload: HistoryPage = await self._request("GET", "history", params=params)
+            records: list[HistoryRecordPayload] = payload.get("records", [])
+            # An empty page means the history was cleared while we were reading it.
+            if not records:
+                break
+
+            parsed.extend([HistoryRecord(data=entry) for entry in records])
+            total = payload.get("totalRecords", 0)
+            params["page"] += 1
+
+        return parsed[:limit]
+
     # ---------------------------------------------------------------------------
     # Library
     # ---------------------------------------------------------------------------
@@ -691,7 +795,7 @@ class SonarrAPI:
         Reads `GET /wanted/missing` a page at a time until Sonarr has no more to give.
 
         .. note::
-            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+            :meth:`RadarrAPI.missing` returns the missing movies.
 
         Parameters
         ----------
@@ -954,6 +1058,22 @@ class SonarrAPI:
         payload: list[IndexerPayload] = await self._request("GET", "indexer")
         return [Indexer(data=entry) for entry in payload]
 
+    async def download_clients(self) -> list[DownloadClient]:
+        """Return the download clients Sonarr sends a grabbed release to.
+
+        :attr:`DownloadClient.settings` leaves out a client's password.
+        """
+        payload: list[DownloadClientPayload] = await self._request("GET", "downloadclient")
+        return [DownloadClient(data=entry) for entry in payload]
+
+    async def media_management(self) -> MediaManagement:
+        """Return the settings under Settings > Media Management.
+
+        They say how a file is imported, and whether a replaced file goes to a recycle bin.
+        """
+        payload: MediaManagementPayload = await self._request("GET", "config/mediamanagement")
+        return MediaManagement(data=payload)
+
     async def queue(self, *, page_size: int = 50, include_series: bool = True, include_unknown: bool = False) -> list[QueueRecord]:
         """Return what Sonarr is downloading or importing right now.
 
@@ -1067,7 +1187,7 @@ class SonarrAPI:
         :attr:`Release.rejections` holds the reasons Sonarr would not grab a release by itself.
 
         .. note::
-            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+            :meth:`RadarrAPI.releases` searches for a movie, and takes a `movie_id`.
 
         .. warning::
             One call can take a minute or more, because Sonarr waits on each indexer before it answers.
@@ -1132,6 +1252,79 @@ class SonarrAPI:
         """
         payload: ParsePayload = await self._request("GET", "parse", params={"title": title})
         return ParseResult(data=payload)
+
+    async def manual_import(self, download_id: str, *, filter_existing: bool = False) -> list[ManualImportItem]:
+        """Return the files inside a finished download, with the series and episodes Sonarr matched each file to.
+
+        This is the list behind the Manual Import button of a queue record. It imports no file.
+        :attr:`ManualImportItem.rejections` holds the reasons Sonarr did not import a file by itself.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        Parameters
+        ----------
+        download_id : :class:`str`
+            The ID of the download, :attr:`QueueRecord.download_id`.
+        filter_existing : :class:`bool`, optional
+            If `True`, leave out the files that are already in the library, by default False.
+
+        Returns
+        -------
+        :class:`list[ManualImportItem]`
+            The files of the download.
+
+        Raises
+        ------
+        SonarrError
+            If the download is still downloading. Sonarr 4.0.20 answers that with a 500.
+
+        """
+        params: dict[str, str] = {"downloadId": download_id, "filterExistingFiles": str(filter_existing).lower()}
+        payload: list[ManualImportPayload] = await self._request("GET", "manualimport", params=params)
+        return [ManualImportItem(data=entry) for entry in payload]
+
+    async def import_files(self, items: list[ManualImportItem], *, import_mode: Literal["auto", "move", "copy"] = "auto") -> Command:
+        """Import the files of a finished download as the series and episodes Sonarr matched them to.
+
+        Queues the `ManualImport` command, the work runs afterwards on Sonarr's task queue.
+        A file is imported in spite of its :attr:`ManualImportItem.rejections`.
+
+        .. warning::
+            Importing over an episode that has a file deletes the old file. Without a recycle bin
+            that is not recoverable, see :attr:`MediaManagement.recycle_bin`.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        Parameters
+        ----------
+        items : :class:`list[ManualImportItem]`
+            The files to import, from :meth:`manual_import`.
+        import_mode : :class:`Literal["auto", "move", "copy"]`, optional
+            How the file reaches the library, by default `auto`.
+            - `auto` copies or hardlinks a torrent that is still seeding, and moves any other download.
+
+        Returns
+        -------
+        :class:`Command`
+            The receipt of the queued import.
+
+        Raises
+        ------
+        ValueError
+            If `items` is empty, or if Sonarr matched a file in it to no series or to no episode.
+
+        """
+        if not items:
+            msg = "You must provide a file or more to import."
+            raise ValueError(msg)
+
+        files: list[ManualImportFile] = [item.to_import() for item in items]
+        body: dict[str, Any] = {"name": CommandName.manual_import.value, "files": files, "importMode": import_mode}
+        payload: CommandPayload = await self._request("POST", "command", json_body=body)
+        LOGGER.info("<%s.%s> | Queued | Files: %s | Mode: %s", type(self).__name__, "import_files", len(files), import_mode)
+        return Command(data=payload)
 
     async def send_command(self, name: CommandName, **fields: Any) -> Command:
         """Queue one of Sonarr's own commands.
@@ -1359,6 +1552,7 @@ class RadarrAPI(SonarrAPI):
     `_series` counterparts, which carry the wrong body shape and command names for Radarr.
     :meth:`episodes` and :meth:`get_episode` have no movie equivalent and raise
     :class:`NotImplementedError` on this class.
+    :meth:`missing` returns movies, and :meth:`releases` searches for a movie.
 
     .. note::
         Call :meth:`connect` before use and :meth:`close` on teardown, or use the class as an async
@@ -1378,6 +1572,16 @@ class RadarrAPI(SonarrAPI):
     _queue_include_param: ClassVar[str] = "includeMovie"
     _queue_unknown_param: ClassVar[str] = "includeUnknownMovieItems"
     _delete_exclusion_param: ClassVar[str] = "addImportExclusion"
+    _history_include_params: ClassVar[tuple[str, ...]] = ("includeMovie",)
+    _history_id_param: ClassVar[str] = "movieIds"
+    # Each number read off a live Radarr 5.14.
+    _history_events: ClassVar[dict[HistoryEvent, int]] = {
+        HistoryEvent.grabbed: 1,
+        HistoryEvent.download_folder_imported: 3,
+        HistoryEvent.download_failed: 4,
+        HistoryEvent.movie_file_deleted: 6,
+        HistoryEvent.movie_file_renamed: 8,
+    }
     _hub_library_message: ClassVar[SignalRMessage] = SignalRMessage.movie
     _hub_file_message: ClassVar[SignalRMessage] = SignalRMessage.movie_file
     _hub_file_id_key: ClassVar[str] = "movieId"
@@ -1423,35 +1627,103 @@ class RadarrAPI(SonarrAPI):
         msg = "Radarr manages movies, which have no episodes; `get_episode` is Sonarr only."
         raise NotImplementedError(msg)
 
-    async def missing(self, *, monitored: bool = True, include_series: bool = True, page_size: int = 250) -> list[Episode]:
-        """Not available on Radarr yet, because a missing movie is not an :class:`Episode`.
+    async def missing(self, *, monitored: bool = True, page_size: int = 250) -> list[Series]:
+        """Return the movies that have no file.
 
-        Raises
-        ------
-        NotImplementedError
-            Always. Radarr's `wanted/missing` returns movies, which this wrapper does not read yet.
+        Reads `GET /wanted/missing` a page at a time until Radarr has no more to give.
+
+        .. note::
+            A movie that is not out yet is in the list too. :attr:`Series.is_available` says whether
+            Radarr searches for the movie yet.
+
+        Parameters
+        ----------
+        monitored : :class:`bool`, optional
+            If `True`, only monitored movies are returned, by default True.
+            - `False` returns the unmonitored movies in their place, Radarr never returns both.
+        page_size : :class:`int`, optional
+            How many movies to ask for per request, by default 250.
+
+        Returns
+        -------
+        :class:`list[Series]`
+            The missing movies, in the order Radarr lists them.
 
         """
-        msg = "`missing` is Sonarr only. Radarr's missing movies are not read by this wrapper yet."
-        raise NotImplementedError(msg)
+        params: dict[str, Any] = {"page": 1, "pageSize": page_size, "monitored": str(monitored).lower()}
+        parsed: list[Series] = []
+        total: int = 1
+        while len(parsed) < total:
+            payload: MissingMoviePage = await self._request("GET", "wanted/missing", params=params)
+            records: list[SeriesPayload] = payload.get("records", [])
+            # An empty page means the list shrank while we were reading it.
+            if not records:
+                break
+
+            parsed.extend([Series(data=entry) for entry in records])
+            total = payload.get("totalRecords", 0)
+            params["page"] += 1
+
+        LOGGER.debug("<%s.%s> | Missing movies read | Count: %s", type(self).__name__, "missing", len(parsed))
+        return parsed
 
     async def releases(
         self,
         *,
-        episode_id: Optional[int] = None,
-        series_id: Optional[int] = None,
-        season_number: Optional[int] = None,
+        movie_id: int,
         timeout: float = RELEASE_TIMEOUT,  # noqa: ASYNC109 # aiohttp needs the number, `asyncio.timeout()` can't raise its limit.
     ) -> list[Release]:
-        """Not available on Radarr yet, because a movie search takes a movie ID.
+        """Return what the indexers have for a movie, with Radarr's verdict on each release.
+
+        This is the search behind the Interactive Search button. Nothing is grabbed.
+        :attr:`Release.rejections` holds the reasons Radarr would not grab a release by itself.
+
+        .. warning::
+            One call can take a minute or more, because Radarr waits on each indexer before it answers.
+
+        Parameters
+        ----------
+        movie_id : :class:`int`
+            The Radarr ID of the movie to search for, :attr:`Series.id`.
+        timeout : :class:`float`, optional
+            The timeout in seconds for the search, by default :data:`RELEASE_TIMEOUT`.
+
+        Returns
+        -------
+        :class:`list[Release]`
+            The releases, in the order Radarr ranks them.
+
+        Raises
+        ------
+        SonarrConnectionError
+            If the search ran longer than `timeout`.
+
+        """
+        payload: list[ReleasePayload] = await self._request("GET", "release", params={"movieId": movie_id}, timeout=timeout)
+        return [Release(data=entry) for entry in payload]
+
+    async def manual_import(self, download_id: str, *, filter_existing: bool = False) -> list[ManualImportItem]:
+        """Not available on Radarr yet, because a file there is matched to a movie.
 
         Raises
         ------
         NotImplementedError
-            Always. Radarr's release search is keyed on a movie, which this wrapper does not send yet.
+            Always. Radarr's `manualimport` answers with a movie, which this wrapper does not read yet.
 
         """
-        msg = "`releases` is Sonarr only. Radarr's release search is not sent by this wrapper yet."
+        msg = "`manual_import` is Sonarr only. Radarr's manual import is not read by this wrapper yet."
+        raise NotImplementedError(msg)
+
+    async def import_files(self, items: list[ManualImportItem], *, import_mode: Literal["auto", "move", "copy"] = "auto") -> Command:
+        """Not available on Radarr yet, because a file there is imported as a movie.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Radarr's `ManualImport` command takes a movie ID, which this wrapper does not send yet.
+
+        """
+        msg = "`import_files` is Sonarr only. Radarr's manual import is not sent by this wrapper yet."
         raise NotImplementedError(msg)
 
     async def parse(self, title: str) -> ParseResult:

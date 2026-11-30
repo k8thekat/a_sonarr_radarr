@@ -24,23 +24,30 @@ import datetime
 import logging
 from typing import TYPE_CHECKING, Any, ClassVar, Optional, Union
 
-from ._enums import CoverType, SeriesStatus, SeriesType
+from ._enums import CoverType, HistoryEvent, SeriesStatus, SeriesType
 
 if TYPE_CHECKING:
     from ._types import (
         CommandPayload,
         CustomFormatPayload,
         DiskSpacePayload,
+        DownloadClientPayload,
         EpisodeFilePayload,
         EpisodePayload,
         HealthPayload,
+        HistoryRecordPayload,
         ImagePayload,
         IndexerPayload,
+        LanguagePayload,
         LogRecordPayload,
+        ManualImportFile,
+        ManualImportPayload,
+        MediaManagementPayload,
         ParsedEpisodeInfo,
         ParsePayload,
         ProviderField,
         QualityDefinitionPayload,
+        QualityModel,
         QualityProfilePayload,
         QueueRecordPayload,
         ReleasePayload,
@@ -64,10 +71,14 @@ if TYPE_CHECKING:
         QueueRecordPayload,
         ReleasePayload,
         IndexerPayload,
+        DownloadClientPayload,
         ReleaseProfilePayload,
         CustomFormatPayload,
         QualityDefinitionPayload,
         ParsePayload,
+        ManualImportPayload,
+        HistoryRecordPayload,
+        MediaManagementPayload,
         LogRecordPayload,
         SystemStatusPayload,
         HealthPayload,
@@ -79,12 +90,16 @@ __all__ = (
     "Command",
     "CustomFormat",
     "DiskSpace",
+    "DownloadClient",
     "Episode",
     "EpisodeFile",
     "Generic",
     "Health",
+    "HistoryRecord",
     "Indexer",
     "LogRecord",
+    "ManualImportItem",
+    "MediaManagement",
     "ParseResult",
     "QualityDefinition",
     "QualityProfile",
@@ -237,6 +252,7 @@ class Series(Generic):
         self.sort_title: str = data.get("sortTitle", self.title.casefold())
         self.title_slug: str = data.get("titleSlug", "")
         self.tvdb_id: int = data.get("tvdbId", 0)
+        self.tmdb_id: int = data.get("tmdbId", 0)
         self.imdb_id: Optional[str] = data.get("imdbId")
         self.overview: Optional[str] = data.get("overview")
         self.network: Optional[str] = data.get("network")
@@ -249,6 +265,9 @@ class Series(Generic):
         self.season_folder: bool = data.get("seasonFolder", True)
         # Radarr reports a movie's single file as a bool; Sonarr has none and counts episode files instead.
         self.has_file: bool = data.get("hasFile", False)
+        # Radarr only. A movie is searched for once it reaches its `minimum_availability`.
+        self.minimum_availability: Optional[str] = data.get("minimumAvailability")
+        self.is_available: bool = data.get("isAvailable", False)
         self.path: Optional[str] = data.get("path")
         self.quality_profile_id: int = data.get("qualityProfileId", 0)
         self.images: list[ImagePayload] = list(data.get("images", []))
@@ -571,10 +590,11 @@ class QueueRecord(Generic):
 
 
 class Release(Generic):
-    """One search result from an indexer, with the verdict Sonarr reached on it.
+    """One search result from an indexer, with the verdict Sonarr or Radarr reached on it.
 
     .. note::
-        Sonarr only. :class:`RadarrAPI` never returns a release.
+        A Radarr release fills `movie_titles`, `mapped_movie_id` and `edition`, and leaves the series
+        and episode attributes empty.
 
     """
 
@@ -608,6 +628,11 @@ class Release(Generic):
         self.mapped_episode_numbers: list[int] = list(data.get("mappedEpisodeNumbers") or [])
         self.absolute_numbering: bool = data.get("isAbsoluteNumbering", False)
         self.special: bool = data.get("special", False)
+
+        # What Radarr parsed out of the title, and the movie it matched the title to.
+        self.movie_titles: list[str] = list(data.get("movieTitles", []))
+        self.mapped_movie_id: Optional[int] = data.get("mappedMovieId")
+        self.edition: Optional[str] = data.get("edition")
 
         # `quality` nests the same way it does on an `EpisodeFile`.
         quality: dict[str, Any] = dict(data.get("quality", {}))
@@ -680,6 +705,30 @@ class Indexer(Generic):
         self.tags: list[int] = list(data.get("tags", []))
 
         # The form's rows, such as `baseUrl`, `categories` and `additionalParameters`.
+        self.settings: dict[str, FieldValueAlias] = to_settings(fields=data.get("fields", []))
+
+
+class DownloadClient(Generic):
+    """One download client Sonarr sends a grabbed release to, with the settings from the client's form."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "name", "implementation", "protocol", "enabled", "priority")
+
+    def __init__(self, data: DownloadClientPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.name: str = data.get("name", "Unknown")
+        self.implementation: str = data.get("implementation", "Unknown")
+        self.protocol: str = data.get("protocol", "unknown")
+        self.enabled: bool = data.get("enable", False)
+        self.priority: int = data.get("priority", 1)
+        self.tags: list[int] = list(data.get("tags", []))
+
+        # Whether Sonarr takes a finished download out of the client once the client reports it stopped.
+        # For a torrent that is after the seed limits are met.
+        self.remove_completed: bool = data.get("removeCompletedDownloads", False)
+        self.remove_failed: bool = data.get("removeFailedDownloads", False)
+
+        # The form's rows, such as `host`, `port` and `tvCategory`. A password is left out.
         self.settings: dict[str, FieldValueAlias] = to_settings(fields=data.get("fields", []))
 
 
@@ -785,6 +834,183 @@ class ParseResult(Generic):
 
         # The score in the quality profile of the matched series.
         self.custom_format_score: int = data.get("customFormatScore", 0)
+
+
+class ManualImportItem(Generic):
+    """One file inside a finished download, with the series and episodes Sonarr matched the file to.
+
+    .. note::
+        Sonarr only. :class:`RadarrAPI` never returns a manual import item.
+
+    """
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("relative_path", "series", "episodes", "quality", "rejections")
+
+    def __init__(self, data: ManualImportPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.path: str = data.get("path", "")
+        self.relative_path: str = data.get("relativePath", "")
+        self.folder_name: Optional[str] = data.get("folderName")
+        self.name: str = data.get("name", "")
+        self.size: int = data.get("size", 0)
+        self.download_id: Optional[str] = data.get("downloadId")
+        self.release_group: Optional[str] = data.get("releaseGroup")
+        self.release_type: str = data.get("releaseType", "unknown")
+
+        # The series and episodes Sonarr matched the file to, `None` and empty for a file it could not match.
+        series_data: Optional[SeriesPayload] = data.get("series")
+        self.series: Optional[Series] = Series(data=series_data) if series_data is not None else None
+        self.episodes: list[Episode] = [Episode(data=entry) for entry in data.get("episodes", [])]
+
+        # `quality` nests the same way it does on an `EpisodeFile`.
+        quality: dict[str, Any] = dict(data.get("quality", {}))
+        self.quality: str = dict(quality.get("quality", {})).get("name", "Unknown")
+        self.languages: list[str] = [entry.get("name", "Unknown") for entry in data.get("languages", [])]
+        self.custom_formats: list[str] = [entry.get("name", "Unknown") for entry in data.get("customFormats", [])]
+        self.custom_format_score: int = data.get("customFormatScore", 0)
+
+        # Why the automatic import turned the file down. A manual import brings the file in anyway.
+        self.rejections: list[str] = [entry.get("reason") or entry.get("message", "Unknown") for entry in data.get("rejections", [])]
+
+        # Kept as Sonarr sent them, a `ManualImport` command takes them back unchanged.
+        self._quality: Optional[QualityModel] = data.get("quality")
+        self._languages: list[LanguagePayload] = list(data.get("languages", []))
+        self._indexer_flags: int = data.get("indexerFlags", 0)
+
+    @property
+    def matched(self) -> bool:
+        """Whether Sonarr matched the file to a series and to an episode or more."""
+        return self.series is not None and len(self.episodes) > 0
+
+    @property
+    def size_display(self) -> str:
+        """Returns `size` humanised."""
+        return to_size(self.size)
+
+    def to_import(self) -> ManualImportFile:
+        """Returns the file as an entry of `files` in the body of a `ManualImport` command.
+
+        Raises
+        ------
+        ValueError
+            If Sonarr matched the file to no series or to no episode, or read no quality from it.
+
+        """
+        if self.series is None or not self.episodes or self._quality is None:
+            msg = f"Sonarr matched `{self.relative_path}` to no series, episode or quality, there is nothing to import the file as."
+            raise ValueError(msg)
+
+        entry: ManualImportFile = {
+            "path": self.path,
+            "seriesId": self.series.id,
+            "episodeIds": [episode.id for episode in self.episodes],
+            "quality": self._quality,
+            "languages": self._languages,
+            "indexerFlags": self._indexer_flags,
+            "releaseType": self.release_type,
+        }
+        if self.folder_name is not None:
+            entry["folderName"] = self.folder_name
+        if self.release_group is not None:
+            entry["releaseGroup"] = self.release_group
+        if self.download_id is not None:
+            entry["downloadId"] = self.download_id
+        return entry
+
+
+class HistoryRecord(Generic):
+    """One event from the history, a grab, an import, a failed download or a file change."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("date", "event_type", "source_title", "quality")
+
+    def __init__(self, data: HistoryRecordPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.episode_id: int = data.get("episodeId", 0)
+        self.source_title: str = data.get("sourceTitle", "Unknown")
+        self.date: Optional[datetime.datetime] = to_datetime(data.get("date"))
+        self.download_id: Optional[str] = data.get("downloadId")
+        self.quality_cutoff_not_met: bool = data.get("qualityCutoffNotMet", False)
+
+        # The Sonarr ID of the series, or on Radarr the ID of the movie.
+        self.series_id: int = data.get("seriesId", data.get("movieId", 0))
+
+        # An event the enum has not met yet is kept as the raw string.
+        self.event_type: Union[HistoryEvent, str] = data.get("eventType", "unknown")
+        try:
+            self.event_type = HistoryEvent(self.event_type)
+        except ValueError:
+            LOGGER.debug("<%s.__init__> | Unknown history event | Value: %s", __class__.__name__, self.event_type)
+
+        # `quality` nests the same way it does on an `EpisodeFile`.
+        quality: dict[str, Any] = dict(data.get("quality", {}))
+        self.quality: str = dict(quality.get("quality", {})).get("name", "Unknown")
+        self.languages: list[str] = [entry.get("name", "Unknown") for entry in data.get("languages", [])]
+        self.custom_formats: list[str] = [entry.get("name", "Unknown") for entry in data.get("customFormats", [])]
+        self.custom_format_score: int = data.get("customFormatScore", 0)
+
+        # The details of the event. The keys change with the event, see the properties below.
+        self.data: dict[str, Optional[str]] = dict(data.get("data", {}))
+
+        # The series or the movie, and on Sonarr the episode, when the history was asked to embed them.
+        series_data: Optional[SeriesPayload] = data.get("series", data.get("movie"))
+        self.series: Optional[Series] = Series(data=series_data) if series_data is not None else None
+        episode_data: Optional[EpisodePayload] = data.get("episode")
+        self.episode: Optional[Episode] = Episode(data=episode_data) if episode_data is not None else None
+
+    @property
+    def indexer(self) -> Optional[str]:
+        """Returns the indexer a grab came from, `None` on the other events."""
+        return self.data.get("indexer")
+
+    @property
+    def download_client(self) -> Optional[str]:
+        """Returns the name of the download client a grab, an import or a failure went through."""
+        return self.data.get("downloadClientName") or self.data.get("downloadClient")
+
+    @property
+    def release_source(self) -> Optional[str]:
+        """Returns what started a grab, such as `Rss`, `Search` or `UserInvokedSearch`."""
+        return self.data.get("releaseSource")
+
+    @property
+    def reason(self) -> Optional[str]:
+        """Returns why a file was deleted or a download failed, `None` on the other events."""
+        return self.data.get("reason") or self.data.get("message")
+
+
+class MediaManagement(Generic):
+    """The settings under Settings > Media Management, how files are imported, replaced and deleted."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("recycle_bin", "copy_using_hardlinks", "propers_and_repacks", "set_permissions")
+
+    def __init__(self, data: MediaManagementPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+
+        # An empty `recycle_bin` means a replaced or deleted file is removed for good.
+        self.recycle_bin: str = data.get("recycleBin", "")
+        self.recycle_bin_cleanup_days: int = data.get("recycleBinCleanupDays", 0)
+        self.propers_and_repacks: str = data.get("downloadPropersAndRepacks", "preferAndUpgrade")
+        self.delete_empty_folders: bool = data.get("deleteEmptyFolders", False)
+        self.copy_using_hardlinks: bool = data.get("copyUsingHardlinks", False)
+        self.import_extra_files: bool = data.get("importExtraFiles", False)
+        self.extra_file_extensions: list[str] = [entry.strip() for entry in data.get("extraFileExtensions", "").split(",") if entry.strip()]
+        self.skip_free_space_check: bool = data.get("skipFreeSpaceCheckWhenImporting", False)
+
+        # In megabytes.
+        self.minimum_free_space: int = data.get("minimumFreeSpaceWhenImporting", 0)
+
+        # The permissions set on an imported file, when `set_permissions` is on.
+        self.set_permissions: bool = data.get("setPermissionsLinux", False)
+        self.chmod_folder: str = data.get("chmodFolder", "")
+        self.chown_group: str = data.get("chownGroup", "")
+
+    @property
+    def keeps_deleted_files(self) -> bool:
+        """Whether a replaced or deleted file is moved to a recycle bin."""
+        return bool(self.recycle_bin)
 
 
 class LogRecord(Generic):

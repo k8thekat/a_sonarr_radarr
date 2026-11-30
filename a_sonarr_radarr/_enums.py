@@ -25,6 +25,7 @@ from enum import IntEnum, StrEnum
 __all__ = (
     "CommandName",
     "CoverType",
+    "HistoryEvent",
     "MonitorType",
     "SeriesStatus",
     "SeriesType",
@@ -96,12 +97,34 @@ class CommandName(StrEnum):
     refresh_series = "RefreshSeries"
     rescan_series = "RescanSeries"
     missing_episode_search = "MissingEpisodeSearch"
+    manual_import = "ManualImport"
 
     # Radarr
     movies_search = "MoviesSearch"
     refresh_movie = "RefreshMovie"
     rescan_movie = "RescanMovie"
     missing_movies_search = "MissingMoviesSearch"
+
+
+class HistoryEvent(StrEnum):
+    """`eventType` on a history record, what Sonarr or Radarr did with a release or a file.
+
+    .. note::
+        Both apps also list a `downloadIgnored` event. It is left out until an instance has sent it.
+
+    """
+
+    grabbed = "grabbed"
+    download_folder_imported = "downloadFolderImported"
+    download_failed = "downloadFailed"
+
+    # Sonarr
+    episode_file_deleted = "episodeFileDeleted"
+    episode_file_renamed = "episodeFileRenamed"
+
+    # Radarr
+    movie_file_deleted = "movieFileDeleted"
+    movie_file_renamed = "movieFileRenamed"
 
 
 class SignalRMessageType(IntEnum):

@@ -86,7 +86,7 @@ async def missing_sample() -> None:
                 print(release.title, release.quality, release.approved, release.rejections)
 ```
 
-`missing()` and `releases()` are Sonarr only for now.
+On Radarr `missing()` returns movies and `releases()` takes a `movie_id`, see [Radarr](#radarr).
 
 #### Settings and the log
 
@@ -113,10 +113,42 @@ async def settings_sample() -> None:
 
 `parse()` and `release_profiles()` are Sonarr only.
 
+#### History and manual import
+
+```python
+from a_sonarr_radarr import Command, DownloadClient, HistoryEvent, HistoryRecord, ManualImportItem, MediaManagement, SonarrAPI
+
+async def history_sample() -> None:
+    async with SonarrAPI(base_url="http://localhost:8989", api_key="...") as sonarr:
+        # The newest grabs, with the indexer and what started each grab.
+        grabs: list[HistoryRecord] = await sonarr.history(event=HistoryEvent.grabbed, limit=20)
+        print([(grab.source_title, grab.indexer, grab.release_source) for grab in grabs])
+
+        # Where a grabbed release is sent, and whether a replaced file is kept in a recycle bin.
+        clients: list[DownloadClient] = await sonarr.download_clients()
+        media: MediaManagement = await sonarr.media_management()
+        print([(client.name, client.remove_completed) for client in clients], media.keeps_deleted_files)
+
+        # The files of a finished download Sonarr is holding, and why it did not import each file.
+        for record in await sonarr.queue():
+            if record.status != "completed" or record.download_id is None:
+                continue
+            items: list[ManualImportItem] = await sonarr.manual_import(record.download_id)
+            matched: list[ManualImportItem] = [item for item in items if item.matched]
+            print([(item.relative_path, item.rejections) for item in items])
+
+            # Import them as the series and episodes Sonarr matched. This replaces an episode's old file.
+            if matched:
+                receipt: Command = await sonarr.import_files(matched)
+```
+
+`history()`, `download_clients()` and `media_management()` work on Radarr too. `manual_import()` and
+`import_files()` are Sonarr only.
+
 ### Radarr
 
 ```python
-from a_sonarr_radarr import RadarrAPI, Series
+from a_sonarr_radarr import RadarrAPI, Release, Series
 
 async def radarr_sample() -> None:
     async with RadarrAPI(base_url="http://localhost:7878", api_key="…") as radarr:
@@ -130,6 +162,16 @@ async def radarr_sample() -> None:
             root_folder_path="/movies",
             quality_profile_id=1,
         )
+
+        # The monitored movies that have no file. A movie that is not out yet is in the list too.
+        missing: list[Series] = await radarr.missing()
+        for movie in missing:
+            if movie.is_available is False:
+                continue
+            # What the indexers have for the movie, and why Radarr did not grab each release.
+            # No release is grabbed, and each call can take a minute or more.
+            releases: list[Release] = await radarr.releases(movie_id=movie.id)
+            print(movie.display_title, [(release.title, release.approved, release.rejections) for release in releases])
 ```
 
 `RadarrAPI` inherits from `SonarrAPI`; the *arr API is the same shape below the resource name. Use
