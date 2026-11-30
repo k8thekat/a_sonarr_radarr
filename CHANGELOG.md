@@ -1,3 +1,242 @@
+# Version - 1.2.0.dev1 - [c64e058](https://github.com/k8thekat/a_sonarr_radarr/commit/c64e058)
+## Download client, manual import and history types
+- *Claude AI-Assisted*
+
+### a_sonarr_radarr/_types.py
+- Added `DownloadClientPayload` for `GET downloadclient`.
+- Added `ManualImportPayload` for `GET manualimport`.
+- Added `ManualImportFile` for the body of a `ManualImport` command.
+- Added `HistoryRecordPayload` and `HistoryPage` for `GET history`.
+- Added `MediaManagementPayload` for `GET config/mediamanagement`.
+
+### a_sonarr_radarr/__init__.py
+- Version bump to `1.2.0.dev1`.
+
+### TODO.md
+- Added an entry for the four endpoints that are typed without a method.
+
+## Settings, log and title parser methods
+- *Claude AI-Assisted*
+
+### a_sonarr_radarr/__init__.py
+- Added `SonarrAPI.indexers()` for `GET indexer`.
+- Added `SonarrAPI.release_profiles()` for `GET releaseprofile`.
+- Added `SonarrAPI.custom_formats()` for `GET customformat`.
+- Added `SonarrAPI.quality_definitions()` for `GET qualitydefinition`.
+- Added `SonarrAPI.parse()` for `GET parse`.
+- Added `SonarrAPI.logs()` for `GET log`.
+	- It walks the pages up to a `limit`.
+- Fixed `queue()` returning the first page only.
+	- It walks the pages the way `missing()` does.
+- Added `parse()` and `release_profiles()` overrides to `RadarrAPI`.
+	- Both raise `NotImplementedError`.
+- Version bump to `1.2.0.dev0`.
+	- `version_info` moved to minor 2 with it.
+
+### a_sonarr_radarr/modules.py
+- Added the `Indexer`, `ReleaseProfile` and `CustomFormat` classes.
+- Added the `QualityDefinition`, `ParseResult` and `LogRecord` classes.
+- Added `to_settings()` for the rows of a settings form.
+	- It leaves out a row marked as a secret.
+
+### README.md
+- Added a "Settings and the log" sample.
+- Updated the queue call in the "Missing episodes" sample.
+
+### TODO.md
+- Removed the queue paging entry.
+- Removed the entry for the six endpoints without methods.
+
+## Missing episodes and release search
+- *Claude AI-Assisted*
+
+### a_sonarr_radarr/__init__.py
+- Added `SonarrAPI.missing()` for `wanted/missing`.
+- Added `SonarrAPI.releases()` for the release search.
+	- It reads the search results and grabs no release.
+- Added `SonarrAPI.delete_queue_item()` for `DELETE queue/{id}`.
+	- Radarr takes the same call.
+- Added `include_unknown` to `queue()`.
+	- It returns the downloads Sonarr matched to no series.
+- Added a per request `timeout` to `_request()`.
+- Added `RELEASE_TIMEOUT` for the slower release search.
+- Added `missing()` and `releases()` overrides to `RadarrAPI`.
+	- Both raise `NotImplementedError` for now.
+- Updated the version from `1.1.0-dev` to `1.1.0.dev1`.
+- Fixed `version_info`, which still read 1.0.0.
+
+### a_sonarr_radarr/_types.py
+- Added `MissingPage`, `ReleasePayload` and `ReleaseRejection`.
+- Added `series` to `EpisodePayload`.
+- Added the keys a live Sonarr 4.0.20 sends that had no type.
+	- Found with a key drift check on each endpoint.
+- Added `QualityModel`, `QualityPayload` and `QualityRevision` for the `quality` key.
+- Added `MediaInfoPayload`, `QualityProfileItem` and `QueueStatusMessage`.
+- Added `ReleaseEpisodeInfo` and `SceneMapping`.
+- Added `IndexerPayload`, `ProviderField` and `ProviderFieldOption`.
+- Added `ReleaseProfilePayload`, `LogRecordPayload` and `LogPage`.
+- Added `QualityDefinitionPayload`.
+- Added `CustomFormatPayload` and `CustomFormatCondition`.
+- Added `ParsePayload`, `ParsedEpisodeInfo` and `ParsedSeriesTitle`.
+	- No method reads these six endpoints yet.
+- Added `CustomFormatRef` for the `customFormats` key.
+- Added `ProfileFormatItem` for the `formatItems` key.
+
+### a_sonarr_radarr/advisories.py
+- Updated the `UNCHECKED` layout to ruff's format.
+
+### a_sonarr_radarr/modules.py
+- Added the `Release` class.
+- Added `Episode.series`.
+- Added `episode_id` and `season_number` to `QueueRecord`.
+- Added `download_id`, `added`, `output_path`, `episode_has_file` and `status_messages` to `QueueRecord`.
+- Removed an unused `# type: ignore` from `Generic.__repr__`.
+
+### README.md
+- Added a "Missing episodes" sample.
+
+### TODO.md
+- Added the Radarr, queue paging and capture entries.
+- Added the entry for the indexer, profile, size limit and log methods.
+
+### pyproject.toml
+- Updated the `neko_devkit` pin from `v0.1.0` to `v0.3.1`.
+
+### uv.lock
+- Updated the lock for `neko_devkit` `v0.3.1`.
+
+### .github/workflows/changelog.yml
+- Updated the `neko-changelog` pin from `v0.1.0` to `v0.3.1`.
+
+## Changelog version header
+- *Claude AI-Assisted*
+
+### CHANGELOG.md
+- Added the 1.1.0-dev version header for `neko-changelog`.
+	- It won't start on a hand-written changelog without one.
+
+## Moved onto neko_devkit
+- *Claude AI-Assisted*
+
+### local.py
+- Replaced the copied helpers with the neko_devkit imports.
+- Added `ArrLauncher` for the `-radarr` flag.
+	- `-radarr` runs after the launcher and logs to the same handler.
+- Renamed `ini_load` to `arr_ini_load`.
+	- Avoids a clash with neko_devkit's `ini_load`.
+- Moved the local paths to the `.` names.
+- Removed the file-wide ignores and the unused imports.
+- Added the GPL header as the module docstring.
+
+### pyproject.toml
+- Swapped `asqlite` for `neko-devkit`, pinned to v0.1.0.
+- Ignored D103 in `local.py`.
+- Updated pyright's log folder exclude.
+
+### uv.lock
+- Updated for the new dev dependency.
+
+### .gitignore
+- Changed the ignored names to the `.` prefix.
+
+### .local.ini.sample
+- Renamed from `local.ini.sample`.
+
+### .github/workflows/changelog.yml
+- Replaced with the neko_devkit workflow.
+
+### .github/scripts/gen_changelog.py
+- Removed, `neko-changelog` replaces it.
+
+### .vscode/tasks.json
+- Pointed the docstring tasks at `neko-docstring-attrs`.
+
+### numpy_template/docstring_attrs.py
+- Removed, `neko-docstring-attrs` replaces it.
+
+### NOTES.md
+- Updated the captures folder name.
+
+## Changelog generator fixes
+
+
+### .github/scripts/gen_changelog.py *w/Claude
+- Version lookup also accepts the older `## Version -` header.
+- Fixed the first line of every commit being dropped; `git log` was passed `'--format="%B"'`, and without a shell the quotes are literal.
+	- Theme headers were lost and a `$` first line was never skipped once a release spanned more than one commit.
+- Headers are one `#` deeper than the commit line and always spaced, so `# file.py` becomes `## file.py` and `## Sub` nests as `### Sub`.
+- Branch check uses `git branch --show-current` instead of the first line of `git branch`, which is alphabetical.
+- The branch error message reported the closed `changelog` file instead of the branch.
+
+## Episode endpoints: add to Sonarr, reject on Radarr
+
+
+### _types.py
+- Added `EpisodePayload` and `EpisodeFilePayload` typed payloads for the /episode and /episodefile resources
+
+### modules.py
+- Added `Episode` and `EpisodeFile` models over the episode payloads
+
+### __init__.py *w/Claude
+- Added `episodes` and `get_episode` to `SonarrAPI` for the /episode endpoint
+- Overrode both on `RadarrAPI` to raise `NotImplementedError`
+	- Radarr has no episodes; the inherited calls would reach `GET /episode` and fail with a misleading 404 after a wasted round trip
+- Named the two Sonarr-only methods in the `RadarrAPI` class docstring
+- Normalised the class docstring's double-backtick identifiers to single backticks
+
+## Turn the hub stream into the actions a consumer can act on
+
+
+### signalr.py
+- Unwrapped the nested message body; `action` and `resource` live under `body`, not at the top level, so every message was decoding as a bare `sync`.
+
+### _types.py *w/Claude
+- Split `SignalRMessageBody` out of `SignalRBody` to model that nesting; only `name` and `body` sit at the top level.
+- Added `hasFile` to `SeriesPayload`. Radarr reports a movie's single file as a bool where Sonarr counts episode files.
+
+### __init__.py *w/Claude
+- `_on_event` now normalises the action before the subscribers see it. Sonarr and Radarr never send `created`, so keying a notification on it fired never.
+	- A library `updated` for an id that is not cached yet is re-labelled `created`, which is the only reliable "added" signal the hub gives.
+	- A file `updated` that raised the parent's file count is re-labelled `created` for a first import; one that did not stays `updated` for a quality upgrade.
+	- `queue` and `health` only ever arrive as a body-less `sync`, so each is diffed against the last-seen set and every genuinely new record is re-emitted as its own `created`.
+- Added `_dispatch`, `_apply_file`, `_library_file_count`, `_diff_queue` and `_diff_health`; `RadarrAPI` overrides the file count to read `has_file`, since `episode_file_count` is always 0 for a movie.
+- `listen` warms the library first; without a baseline the first `updated` for every existing entry would look like a fresh add.
+- The queue and health baselines seed on their first read after a connect, so nothing already downloading or already warned about is reported as new.
+- `_request` lists its `Raises` exceptions bare, matching the rest of the file and what numpydoc specifies.
+
+### modules.py *w/Claude
+- Added `Series.has_file`, the movie-side file signal the import detection reads.
+
+### sample.py *w/Claude
+- `listen_sample` keys on the normalised actions and shows an add, a grab and a health warning.
+
+### README.md
+- Rewrote the Live updates section to document what each action now means, and why the raw hub cannot be keyed on directly.
+- Reworked the feature list and examples into plain prose; no em dashes.
+
+### NOTES.md
+- Recorded the hub-action trap and how `_on_event` normalises it, confirmed against roughly 82k captured live events.
+- Absorbed the captured-response index from `_responses/README.md` so contributors find it with the rest of the developer context.
+- Dropped the stale `extensions/sonarr.py` pointers and the consumer-specific helper list.
+
+### numpy_template/numpy.mustache
+- Docstring parameter separator is now `name : type`.
+
+### .vscode/settings.json
+- Enabled `python.analysis.supportRestructuredText` so Pylance resolves the `:class:` roles.
+
+### advisories.py
+- Replaced em dashes in docstrings and comments with `-`.
+
+### errors.py
+- Replaced em dashes in docstrings and comments with `-`.
+
+### _enums.py
+- Replaced em dashes in docstrings with `-`.
+
+### local.py
+- Docstring parameter separator is now `name : type`.
+
 # Version - 1.1.0-dev - [16a10ab](https://github.com/k8thekat/a_sonarr_radarr/commit/16a10ab)
 
 # CHANGELOG
