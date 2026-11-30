@@ -73,7 +73,7 @@ async def missing_sample() -> None:
         missing: list[Episode] = await sonarr.missing()
 
         # The queue says which of them are already downloading.
-        queue: list[QueueRecord] = await sonarr.queue(page_size=1000)
+        queue: list[QueueRecord] = await sonarr.queue()
         queued: set[int] = {record.episode_id for record in queue}
 
         for episode in missing:
@@ -87,6 +87,31 @@ async def missing_sample() -> None:
 ```
 
 `missing()` and `releases()` are Sonarr only for now.
+
+#### Settings and the log
+
+```python
+from a_sonarr_radarr import CustomFormat, Indexer, LogRecord, ParseResult, QualityDefinition, SonarrAPI
+
+async def settings_sample() -> None:
+    async with SonarrAPI(base_url="http://localhost:8989", api_key="...") as sonarr:
+        # The indexers and their form settings. An API key is left out of `settings`.
+        indexers: list[Indexer] = await sonarr.indexers()
+        print([(indexer.name, indexer.priority, indexer.settings.get("categories")) for indexer in indexers])
+
+        # The size limits per quality, in megabytes per minute of runtime.
+        limits: list[QualityDefinition] = await sonarr.quality_definitions()
+        formats: list[CustomFormat] = await sonarr.custom_formats()
+
+        # How Sonarr reads a release title, and which custom formats the title falls under. No search is run.
+        result: ParseResult = await sonarr.parse("Some.Show.S01E04.1080p.BluRay.x264-GRP")
+        print(result.quality, result.episode_numbers, result.custom_formats, result.custom_format_score)
+
+        # The newest warnings and errors from Sonarr's own log.
+        lines: list[LogRecord] = await sonarr.logs(level="warn", limit=50)
+```
+
+`parse()` and `release_profiles()` are Sonarr only.
 
 ### Radarr
 

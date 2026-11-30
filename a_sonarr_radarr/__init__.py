@@ -23,7 +23,7 @@ from __future__ import annotations
 __title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
-__version__ = "1.1.0.dev1"
+__version__ = "1.2.0.dev0"
 __credits__ = "The Sonarr and Radarr teams"
 
 import asyncio
@@ -39,13 +39,19 @@ from .advisories import ADVISORIES, MINIMUM_SAFE, UNCHECKED, Advisory, Version, 
 from .errors import SonarrAuthError, SonarrConnectionError, SonarrError, SonarrNotFoundError, SonarrValidationError
 from .modules import (
     Command,
+    CustomFormat,
     DiskSpace,
     Episode,
     EpisodeFile,
     Health,
+    Indexer,
+    LogRecord,
+    ParseResult,
+    QualityDefinition,
     QualityProfile,
     QueueRecord,
     Release,
+    ReleaseProfile,
     RootFolder,
     Season,
     Series,
@@ -61,14 +67,22 @@ if TYPE_CHECKING:
 
     from ._types import (
         CommandPayload,
+        CustomFormatPayload,
         DiskSpacePayload,
         EpisodePayload,
         ErrorPayload,
         HealthPayload,
+        IndexerPayload,
+        LogPage,
+        LogRecordPayload,
         MissingPage,
+        ParsePayload,
+        QualityDefinitionPayload,
         QualityProfilePayload,
         QueuePage,
+        QueueRecordPayload,
         ReleasePayload,
+        ReleaseProfilePayload,
         RootFolderPayload,
         SeriesPayload,
         SystemStatusPayload,
@@ -90,6 +104,12 @@ if TYPE_CHECKING:
         QueuePage,
         MissingPage,
         list[ReleasePayload],
+        list[IndexerPayload],
+        list[ReleaseProfilePayload],
+        list[CustomFormatPayload],
+        list[QualityDefinitionPayload],
+        ParsePayload,
+        LogPage,
         CommandPayload,
         HealthPayload,
         list[HealthPayload],
@@ -112,7 +132,7 @@ class VersionInfo(NamedTuple):
     release_level: Literal["release", "development"]
 
 
-version_info: VersionInfo = VersionInfo(major=1, minor=1, revision=0, release_level="development")
+version_info: VersionInfo = VersionInfo(major=1, minor=2, revision=0, release_level="development")
 
 
 __all__ = (
@@ -123,15 +143,21 @@ __all__ = (
     "Command",
     "CommandName",
     "CoverType",
+    "CustomFormat",
     "DiskSpace",
     "Episode",
     "EpisodeFile",
     "Health",
+    "Indexer",
+    "LogRecord",
     "MonitorType",
+    "ParseResult",
+    "QualityDefinition",
     "QualityProfile",
     "QueueRecord",
     "RadarrAPI",
     "Release",
+    "ReleaseProfile",
     "RootFolder",
     "Season",
     "Series",
@@ -499,6 +525,49 @@ class SonarrAPI:
         payload: list[DiskSpacePayload] = await self._request("GET", "diskspace")
         return [DiskSpace(data=entry) for entry in payload]
 
+    async def logs(self, *, level: Optional[str] = None, limit: int = 250, page_size: int = 250) -> list[LogRecord]:
+        """Return the newest lines of Sonarr's own log.
+
+        Reads `GET /log` a page at a time until `limit` lines are read or the log runs out.
+
+        .. note::
+            Checked against a live Sonarr only.
+
+        Parameters
+        ----------
+        level : :class:`Optional[str]`, optional
+            Only return lines at this level or above, by default `None` for every line.
+            - `warn` returns the warnings and the errors.
+        limit : :class:`int`, optional
+            The most lines to return, by default 250.
+        page_size : :class:`int`, optional
+            How many lines to ask for per request, by default 250.
+
+        Returns
+        -------
+        :class:`list[LogRecord]`
+            The log lines, newest first.
+
+        """
+        params: dict[str, Any] = {"page": 1, "pageSize": page_size, "sortKey": "time", "sortDirection": "descending"}
+        if level is not None:
+            params["level"] = level
+
+        parsed: list[LogRecord] = []
+        total: int = 1
+        while len(parsed) < min(limit, total):
+            payload: LogPage = await self._request("GET", "log", params=params)
+            records: list[LogRecordPayload] = payload.get("records", [])
+            # An empty page means the log was cleared while we were reading it.
+            if not records:
+                break
+
+            parsed.extend([LogRecord(data=entry) for entry in records])
+            total = payload.get("totalRecords", 0)
+            params["page"] += 1
+
+        return parsed[:limit]
+
     # ---------------------------------------------------------------------------
     # Library
     # ---------------------------------------------------------------------------
@@ -843,16 +912,60 @@ class SonarrAPI:
             self._folders_fetched = time.monotonic()
         return self._folders_cache
 
+    async def quality_definitions(self) -> list[QualityDefinition]:
+        """Return the size limits of each quality, in megabytes per minute of runtime.
+
+        .. note::
+            Checked against a live Sonarr only.
+
+        """
+        payload: list[QualityDefinitionPayload] = await self._request("GET", "qualitydefinition")
+        return [QualityDefinition(data=entry) for entry in payload]
+
+    async def custom_formats(self) -> list[CustomFormat]:
+        """Return the custom formats a quality profile can score.
+
+        .. note::
+            Checked against a live Sonarr only.
+
+        """
+        payload: list[CustomFormatPayload] = await self._request("GET", "customformat")
+        return [CustomFormat(data=entry) for entry in payload]
+
+    async def release_profiles(self) -> list[ReleaseProfile]:
+        """Return the release profiles, the terms a release title must or must not hold.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        """
+        payload: list[ReleaseProfilePayload] = await self._request("GET", "releaseprofile")
+        return [ReleaseProfile(data=entry) for entry in payload]
+
+    async def indexers(self) -> list[Indexer]:
+        """Return the indexers Sonarr searches.
+
+        :attr:`Indexer.settings` leaves out an indexer's API key.
+
+        .. note::
+            Checked against a live Sonarr only.
+
+        """
+        payload: list[IndexerPayload] = await self._request("GET", "indexer")
+        return [Indexer(data=entry) for entry in payload]
+
     async def queue(self, *, page_size: int = 50, include_series: bool = True, include_unknown: bool = False) -> list[QueueRecord]:
         """Return what Sonarr is downloading or importing right now.
 
         Never cached - a queue that is a minute old is worse than no queue, and it is the one endpoint
         the hub sends a message for on nearly every change.
 
+        Reads `GET /queue` a page at a time until Sonarr has no more to give.
+
         Parameters
         ----------
         page_size : :class:`int`, optional
-            How many records to ask for, by default 50.
+            How many records to ask for per request, by default 50.
         include_series : :class:`bool`, optional
             Ask Sonarr to embed the series on each record, by default True.
         include_unknown : :class:`bool`, optional
@@ -871,8 +984,20 @@ class SonarrAPI:
             self._queue_include_param: str(include_series).lower(),
             self._queue_unknown_param: str(include_unknown).lower(),
         }
-        payload: QueuePage = await self._request("GET", "queue", params=params)
-        return [QueueRecord(data=entry) for entry in payload.get("records", [])]
+        parsed: list[QueueRecord] = []
+        total: int = 1
+        while len(parsed) < total:
+            payload: QueuePage = await self._request("GET", "queue", params=params)
+            records: list[QueueRecordPayload] = payload.get("records", [])
+            # An empty page means the queue shrank while we were reading it.
+            if not records:
+                break
+
+            parsed.extend([QueueRecord(data=entry) for entry in records])
+            total = payload.get("totalRecords", 0)
+            params["page"] += 1
+
+        return parsed
 
     async def delete_queue_item(
         self,
@@ -983,6 +1108,30 @@ class SonarrAPI:
 
         payload: list[ReleasePayload] = await self._request("GET", "release", params=params, timeout=timeout)
         return [Release(data=entry) for entry in payload]
+
+    async def parse(self, title: str) -> ParseResult:
+        """Return how Sonarr reads a release title, without a search.
+
+        The result holds the quality and episode numbers Sonarr read out of the title, the series
+        the title matched in the library, and the custom formats the title falls under.
+        :attr:`ParseResult.parsed` is `False` for a title the parser can't read.
+
+        .. note::
+            Sonarr only. Calling this on :class:`RadarrAPI` raises :class:`NotImplementedError`.
+
+        Parameters
+        ----------
+        title : :class:`str`
+            The release title to read.
+
+        Returns
+        -------
+        :class:`ParseResult`
+            What Sonarr made of the title.
+
+        """
+        payload: ParsePayload = await self._request("GET", "parse", params={"title": title})
+        return ParseResult(data=payload)
 
     async def send_command(self, name: CommandName, **fields: Any) -> Command:
         """Queue one of Sonarr's own commands.
@@ -1303,6 +1452,30 @@ class RadarrAPI(SonarrAPI):
 
         """
         msg = "`releases` is Sonarr only. Radarr's release search is not sent by this wrapper yet."
+        raise NotImplementedError(msg)
+
+    async def parse(self, title: str) -> ParseResult:
+        """Not available on Radarr yet, because a movie title does not parse into episodes.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. Radarr's `parse` answers with a movie, which this wrapper does not read yet.
+
+        """
+        msg = "`parse` is Sonarr only. Radarr's title parser is not read by this wrapper yet."
+        raise NotImplementedError(msg)
+
+    async def release_profiles(self) -> list[ReleaseProfile]:
+        """Not available on Radarr, release profiles are a Sonarr setting.
+
+        Raises
+        ------
+        NotImplementedError
+            Always. This wrapper reads release profiles from Sonarr only.
+
+        """
+        msg = "`release_profiles` is Sonarr only."
         raise NotImplementedError(msg)
 
     async def add_movie(

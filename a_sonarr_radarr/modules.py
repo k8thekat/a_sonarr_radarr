@@ -29,19 +29,30 @@ from ._enums import CoverType, SeriesStatus, SeriesType
 if TYPE_CHECKING:
     from ._types import (
         CommandPayload,
+        CustomFormatPayload,
         DiskSpacePayload,
         EpisodeFilePayload,
         EpisodePayload,
         HealthPayload,
         ImagePayload,
+        IndexerPayload,
+        LogRecordPayload,
+        ParsedEpisodeInfo,
+        ParsePayload,
+        ProviderField,
+        QualityDefinitionPayload,
         QualityProfilePayload,
         QueueRecordPayload,
         ReleasePayload,
+        ReleaseProfilePayload,
         RootFolderPayload,
         SeasonPayload,
         SeriesPayload,
         SystemStatusPayload,
     )
+
+    # What a settings row can hold in its `value`.
+    FieldValueAlias = Union[str, int, bool, list[int]]
 
     PayloadAlias = Union[
         SeriesPayload,
@@ -52,6 +63,12 @@ if TYPE_CHECKING:
         RootFolderPayload,
         QueueRecordPayload,
         ReleasePayload,
+        IndexerPayload,
+        ReleaseProfilePayload,
+        CustomFormatPayload,
+        QualityDefinitionPayload,
+        ParsePayload,
+        LogRecordPayload,
         SystemStatusPayload,
         HealthPayload,
         DiskSpacePayload,
@@ -60,19 +77,26 @@ if TYPE_CHECKING:
 
 __all__ = (
     "Command",
+    "CustomFormat",
     "DiskSpace",
     "Episode",
     "EpisodeFile",
     "Generic",
     "Health",
+    "Indexer",
+    "LogRecord",
+    "ParseResult",
+    "QualityDefinition",
     "QualityProfile",
     "QueueRecord",
     "Release",
+    "ReleaseProfile",
     "RootFolder",
     "Season",
     "Series",
     "SystemStatus",
     "to_datetime",
+    "to_settings",
     "to_size",
 )
 
@@ -609,6 +633,174 @@ class Release(Generic):
     def size_display(self) -> str:
         """Returns `size` humanised."""
         return to_size(self.size)
+
+
+def to_settings(fields: list[ProviderField]) -> dict[str, FieldValueAlias]:
+    """Flatten the rows of a settings form into a `name` to `value` dict.
+
+    A row marked as a secret is left out, an API key or a password has no place in a log line. The
+    secret is still on the payload `to_json()` returns, which a `PUT` needs sent back.
+
+    Parameters
+    ----------
+    fields : :class:`list[ProviderField]`
+        The `fields` of an indexer or of a custom format condition.
+
+    Returns
+    -------
+    :class:`dict[str, FieldValueAlias]`
+        The settings that hold a value, keyed by the setting's name.
+
+    """
+    settings: dict[str, FieldValueAlias] = {}
+    for field in fields:
+        if field.get("privacy", "normal") != "normal" or "value" not in field:
+            continue
+        settings[field.get("name", "unknown")] = field["value"]
+    return settings
+
+
+class Indexer(Generic):
+    """One indexer Sonarr searches, with the settings from the indexer's form."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "name", "implementation", "protocol", "priority")
+
+    def __init__(self, data: IndexerPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.name: str = data.get("name", "Unknown")
+        self.implementation: str = data.get("implementation", "Unknown")
+        self.protocol: str = data.get("protocol", "unknown")
+        self.priority: int = data.get("priority", 25)
+        self.enable_rss: bool = data.get("enableRss", False)
+        self.enable_automatic_search: bool = data.get("enableAutomaticSearch", False)
+        self.enable_interactive_search: bool = data.get("enableInteractiveSearch", False)
+        self.supports_rss: bool = data.get("supportsRss", False)
+        self.supports_search: bool = data.get("supportsSearch", False)
+        self.tags: list[int] = list(data.get("tags", []))
+
+        # The form's rows, such as `baseUrl`, `categories` and `additionalParameters`.
+        self.settings: dict[str, FieldValueAlias] = to_settings(fields=data.get("fields", []))
+
+
+class ReleaseProfile(Generic):
+    """The terms a release title must or must not hold for Sonarr to accept the release."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "name", "enabled", "required", "ignored", "indexer_id")
+
+    def __init__(self, data: ReleaseProfilePayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.name: str = data.get("name", "Unknown")
+        self.enabled: bool = data.get("enabled", False)
+        self.required: list[str] = list(data.get("required", []))
+        self.ignored: list[str] = list(data.get("ignored", []))
+        self.tags: list[int] = list(data.get("tags", []))
+
+        # 0 applies the profile to every indexer.
+        self.indexer_id: int = data.get("indexerId", 0)
+
+
+class CustomFormat(Generic):
+    """A named set of conditions on a release, which a quality profile gives a score."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "name", "conditions")
+
+    def __init__(self, data: CustomFormatPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.name: str = data.get("name", "Unknown")
+        self.include_when_renaming: bool = data.get("includeCustomFormatWhenRenaming", False)
+
+        # Each condition's name with the settings from the condition's form.
+        # A title condition holds the regular expression under `value`.
+        self.conditions: dict[str, dict[str, FieldValueAlias]] = {}
+        for entry in data.get("specifications", []):
+            self.conditions[entry.get("name", "Unknown")] = to_settings(fields=entry.get("fields", []))
+
+
+class QualityDefinition(Generic):
+    """The size limits Sonarr holds a release of one quality to, in megabytes per minute of runtime."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("id", "quality", "min_size", "preferred_size", "max_size")
+
+    def __init__(self, data: QualityDefinitionPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.title: str = data.get("title", "Unknown")
+        self.weight: int = data.get("weight", 0)
+        quality: dict[str, Any] = dict(data.get("quality", {}))
+        self.quality: str = quality.get("name", "Unknown")
+        self.min_size: float = data.get("minSize", 0.0)
+
+        # `None` on a quality that has no upper limit.
+        self.max_size: Optional[float] = data.get("maxSize")
+        self.preferred_size: Optional[float] = data.get("preferredSize")
+
+
+class ParseResult(Generic):
+    """How Sonarr reads one release title, and what the title matched in the library.
+
+    .. note::
+        Sonarr only. :class:`RadarrAPI` never returns a parse result.
+
+    """
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("title", "parsed", "series", "quality", "custom_formats", "custom_format_score")
+
+    def __init__(self, data: ParsePayload) -> None:
+        super().__init__(data)
+        self.title: str = data.get("title", "")
+
+        # Sonarr sends no `parsedEpisodeInfo` for a title the parser can't read.
+        info: Optional[ParsedEpisodeInfo] = data.get("parsedEpisodeInfo")
+        self.parsed: bool = info is not None
+        self.series_title: Optional[str] = None
+        self.release_group: Optional[str] = None
+        self.quality: str = "Unknown"
+        self.season_number: int = 0
+        self.episode_numbers: list[int] = []
+        self.absolute_episode_numbers: list[int] = []
+        self.full_season: bool = False
+        self.special: bool = False
+        if info is not None:
+            self.series_title = info.get("seriesTitle")
+            self.release_group = info.get("releaseGroup")
+            # `quality` nests the same way it does on an `EpisodeFile`.
+            quality: dict[str, Any] = dict(info.get("quality", {}))
+            self.quality = dict(quality.get("quality", {})).get("name", "Unknown")
+            self.season_number = info.get("seasonNumber", 0)
+            self.episode_numbers = list(info.get("episodeNumbers", []))
+            self.absolute_episode_numbers = list(info.get("absoluteEpisodeNumbers", []))
+            self.full_season = info.get("fullSeason", False)
+            self.special = info.get("special", False)
+
+        # The series and episodes in the library the title matched, `None` and empty when it matched no series.
+        series_data: Optional[SeriesPayload] = data.get("series")
+        self.series: Optional[Series] = Series(data=series_data) if series_data is not None else None
+        self.episodes: list[Episode] = [Episode(data=entry) for entry in data.get("episodes", [])]
+
+        self.languages: list[str] = [entry.get("name", "Unknown") for entry in data.get("languages", [])]
+        self.custom_formats: list[str] = [entry.get("name", "Unknown") for entry in data.get("customFormats", [])]
+
+        # The score in the quality profile of the matched series.
+        self.custom_format_score: int = data.get("customFormatScore", 0)
+
+
+class LogRecord(Generic):
+    """One line of Sonarr's own log."""
+
+    _repr_keys: ClassVar[tuple[str, ...]] = ("time", "level", "logger", "message")
+
+    def __init__(self, data: LogRecordPayload) -> None:
+        super().__init__(data)
+        self.id: int = data.get("id", 0)
+        self.time: Optional[datetime.datetime] = to_datetime(data.get("time"))
+        self.level: str = data.get("level", "info")
+        self.logger: str = data.get("logger", "Unknown")
+        self.message: str = data.get("message", "")
+        self.exception: Optional[str] = data.get("exception")
+        self.exception_type: Optional[str] = data.get("exceptionType")
 
 
 class SystemStatus(Generic):

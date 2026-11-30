@@ -12,10 +12,7 @@
   possible; only `series` is applied in place today.
 - `missing()` and `releases()` for Radarr. Radarr's `wanted/missing` returns movies and its release
   search takes a `movieId`.
-- `queue()` reads the first page only. Walk the pages the way `missing()` does.
 - Capture `wanted/missing` and `release` into `.responses/` from a live instance.
-- `indexer`, `releaseprofile`, `customformat`, `qualitydefinition`, `parse` and `log` have payload
-  types in `_types.py` and no methods yet.
 
 **Packaging**
 - Not on PyPI yet; `Kuma_Kuma` consumes it as an editable install.
