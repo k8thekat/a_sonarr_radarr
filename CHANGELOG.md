@@ -1,3 +1,57 @@
+# Version - 1.2.0.dev2 - [9412510](https://github.com/k8thekat/a_sonarr_radarr/commit/9412510)
+## Radarr searches, history, manual import and PyPI packaging
+- *Claude AI-Assisted*
+
+### a_sonarr_radarr/__init__.py
+- Added `SonarrAPI.history()` for `GET history`.
+	- It walks the pages up to a `limit`, and filters by event, series or download.
+- Added `SonarrAPI.download_clients()` for `GET downloadclient`.
+- Added `SonarrAPI.media_management()` for `GET config/mediamanagement`.
+- Added `SonarrAPI.manual_import()` for `GET manualimport`.
+- Added `SonarrAPI.import_files()` for the `ManualImport` command.
+- Added `RadarrAPI.missing()`, which returns the missing movies.
+- Added `RadarrAPI.releases()`, which searches for a movie by `movie_id`.
+	- Both replaced an override that raised `NotImplementedError`.
+- Added `manual_import()` and `import_files()` overrides to `RadarrAPI`.
+	- Both raise `NotImplementedError`.
+- Version bump to `1.2.0.dev2`.
+
+### a_sonarr_radarr/modules.py
+- Added the `DownloadClient`, `ManualImportItem`, `HistoryRecord` and `MediaManagement` classes.
+- Added `tmdb_id`, `minimum_availability` and `is_available` to `Series`.
+- Added `movie_titles`, `mapped_movie_id` and `edition` to `Release`.
+
+### a_sonarr_radarr/_enums.py
+- Added the `HistoryEvent` enum.
+- Added `CommandName.manual_import`.
+
+### a_sonarr_radarr/_types.py
+- Added the keys a live Radarr 5.14 sends that had no type.
+	- On a movie, a release, a history record, a queue record and the media management settings.
+- Added `MovieFilePayload`, `MovieCollection`, `RatingSource` and `MissingMoviePage`.
+- Changed `tvdbId` on `SeriesPayload` to `NotRequired`, a movie has none.
+- Added `series`, `episode` and `movie` to `QueueRecordPayload`.
+
+### pyproject.toml
+- Changed `license` to the SPDX form with `license-files`.
+	- The table form put the whole license text in the package metadata.
+- Removed the license classifier, which the SPDX form replaces.
+- Updated the `setuptools` floor to 77, the first version with the SPDX form.
+- Added `py.typed` as package data.
+- Added the changelog and issues links.
+
+### .github/workflows/build.yml
+- Added the wheel to the build, and a `twine check` of the built files.
+
+### README.md
+- Added a "History and manual import" sample.
+- Added the missing movies and release search to the Radarr sample.
+
+### TODO.md
+- Removed the entries for the Radarr searches and the four typed endpoints.
+- Added entries for the Radarr manual import, the `downloadIgnored` event and the first PyPI release.
+- Added an entry for `Series` comparing equal across Radarr movies.
+
 # Version - 1.2.0.dev1 - [c64e058](https://github.com/k8thekat/a_sonarr_radarr/commit/c64e058)
 ## Download client, manual import and history types
 - *Claude AI-Assisted*
