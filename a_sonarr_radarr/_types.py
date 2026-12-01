@@ -653,6 +653,8 @@ class ProviderField(TypedDict):
     value: NotRequired[Union[str, int, bool, list[int]]]
     unit: NotRequired[str]
     helpText: NotRequired[str]
+    # Radarr links a setting to its wiki page.
+    helpLink: NotRequired[str]
     selectOptions: NotRequired[list[ProviderFieldOption]]
     selectOptionsProviderAction: NotRequired[str]
 
@@ -678,7 +680,8 @@ class IndexerPayload(TypedDict):
     enableInteractiveSearch: bool
     supportsRss: bool
     supportsSearch: bool
-    seasonSearchMaximumSingleEpisodeAge: int
+    # Sonarr only.
+    seasonSearchMaximumSingleEpisodeAge: NotRequired[int]
     downloadClientId: int
     tags: list[int]
     fields: list[ProviderField]
@@ -737,7 +740,8 @@ class ParsedEpisodeInfo(TypedDict):
     isSplitEpisode: bool
     isMiniSeries: bool
     special: bool
-    releaseGroup: str
+    # Left out of a title that names no release group.
+    releaseGroup: NotRequired[str]
     releaseHash: str
     seasonPart: int
     releaseTokens: str
@@ -929,6 +933,31 @@ class MediaManagementPayload(TypedDict):
     enableMediaInfo: bool
 
 
+class NamingConfigPayload(TypedDict):
+    """The answer of `GET /config/naming`, the file and folder name settings under Settings > Media Management.
+
+    Sonarr and Radarr share three keys. The rest belong to a single app.
+    """
+
+    id: int
+    replaceIllegalCharacters: bool
+    # Sonarr sends a number, `4` is "Smart Replace". Radarr sends a word, eg. `delete`.
+    colonReplacementFormat: Union[int, str]
+    renameEpisodes: NotRequired[bool]
+    customColonReplacementFormat: NotRequired[str]
+    # How a file holding several episodes is numbered. `0` is "Extend", `S01E01-02-03`.
+    multiEpisodeStyle: NotRequired[int]
+    standardEpisodeFormat: NotRequired[str]
+    dailyEpisodeFormat: NotRequired[str]
+    animeEpisodeFormat: NotRequired[str]
+    seriesFolderFormat: NotRequired[str]
+    seasonFolderFormat: NotRequired[str]
+    specialsFolderFormat: NotRequired[str]
+    renameMovies: NotRequired[bool]
+    standardMovieFormat: NotRequired[str]
+    movieFolderFormat: NotRequired[str]
+
+
 class LogRecordPayload(TypedDict):
     """One line of Sonarr's own log, from the `records` of `GET /log`."""
 
@@ -1001,6 +1030,32 @@ class DiskSpacePayload(TypedDict, total=False):
     totalSpace: int
 
 
+class CommandBody(TypedDict, total=False):
+    """The `body` of a command, the options it ran with.
+
+    A command adds its own keys beside these, eg. `seriesId` on a series search.
+    """
+
+    name: str
+    trigger: str
+    sendUpdatesToClient: bool
+    updateScheduledTask: bool
+    requiresDiskAccess: bool
+    isExclusive: bool
+    # Radarr only.
+    isTypeExclusive: bool
+    isLongRunning: bool
+    suppressMessages: bool
+    # Only on a scheduled task.
+    lastExecutionTime: str
+    lastStartTime: str
+    # What the command reports when it ends, eg. `Completed`.
+    completionMessage: str
+    # Radarr's `RefreshMovie` sends these two.
+    movieIds: list[int]
+    isNewMovie: bool
+
+
 class CommandPayload(TypedDict, total=False):
     """The accepted-command receipt from `POST /command`; `status` is `queued` at this point."""
 
@@ -1011,6 +1066,22 @@ class CommandPayload(TypedDict, total=False):
     queued: str
     started: str
     trigger: str
+    # `GET /command` lists the recent commands with the keys below as well.
+    body: CommandBody
+    # `high`, `normal` or `low`.
+    priority: str
+    # `successful` or `unsuccessful`, `unknown` until the command ends.
+    result: str
+    # The last progress line of the command, eg. `Manually imported 1 files`.
+    message: str
+    ended: str
+    # How long it ran, as `HH:MM:SS.fffffff`.
+    duration: str
+    stateChangeTime: str
+    sendUpdatesToClient: bool
+    updateScheduledTask: bool
+    # Only on a scheduled task.
+    lastExecutionTime: str
 
 
 class SignalRNegotiation(TypedDict, total=False):

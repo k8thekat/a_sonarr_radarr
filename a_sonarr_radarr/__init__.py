@@ -23,7 +23,7 @@ from __future__ import annotations
 __title__ = "a_sonarr_radarr"
 __author__ = "k8thekat"
 __license__ = "GNU"
-__version__ = "1.2.0.dev2"
+__version__ = "1.2.0.dev3"
 __credits__ = "The Sonarr and Radarr teams"
 
 import asyncio

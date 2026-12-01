@@ -101,6 +101,29 @@ REST (`/api/v3`), where `<svc>` is `sonarr` or `radarr`:
 - `sonarr_series.json` / `radarr_movie.json` - `GET series` / `GET movie`, library, sampled.
 - `<svc>_<resource>_by_id.json` - `GET series/{id}` / `GET movie/{id}`, one library member, full.
 - `<svc>_<resource>_lookup.json` - `GET series/lookup` / `GET movie/lookup`, metadata-db shape, sampled.
+- `<svc>_downloadclient.json` - `GET downloadclient`, sampled.
+- `<svc>_indexer.json` - `GET indexer`, sampled.
+- `<svc>_mediamanagement.json` - `GET config/mediamanagement`, full.
+- `<svc>_naming.json` - `GET config/naming`, full.
+- `<svc>_qualitydefinition.json` - `GET qualitydefinition`, sampled.
+- `<svc>_history.json` - `GET history`, one record of each event type, put into one page.
+- `<svc>_log.json` - `GET log`, `records` sampled.
+- `<svc>_command.json` - `GET command`, the recent commands, sampled.
+- `<svc>_wanted_missing.json` - `GET wanted/missing`, `records` sampled.
+- `<svc>_release.json` - `GET release` for one missing episode or movie, sampled.
+- `sonarr_customformat.json` - `GET customformat`, sampled. The Radarr instance has no custom formats.
+- `sonarr_parse.json` - `GET parse` for one release title, full.
+- `sonarr_episode.json` / `sonarr_episodefile.json` - `GET episode` / `GET episodefile` for one series, sampled.
+- `sonarr_manualimport.json` - `GET manualimport` for one finished download, sampled.
+
+Sonarr and Radarr send a provider's `password` and `apiKey` settings as `********`. The captures mask its
+`username` the same way.
+
+`python capture_responses.py` rewrites the captures from `downloadclient` down, from the Sonarr and the
+Radarr instance in `.local.ini`.
+- `-release` rewrites the `release` capture too. It runs an interactive search, which asks each indexer.
+- `manualimport` is only rewritten while a finished download waits on an import.
+- The older captures (`system_status` to `lookup`, and `signalr_messages.json`) are left as they are.
 
 SignalR (`receiveMessage`): `signalr_messages.json` holds real hub-message envelopes. The important
 structural fact is that the argument carries only `name` and `body` at the top level; `action` and

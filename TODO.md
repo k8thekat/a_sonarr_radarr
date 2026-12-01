@@ -1,8 +1,9 @@
 # TODO
 
 **Testing**
-- ⚠️ Untested against a live instance. Every check so far is against a mock Sonarr; the first real run
-  wants `connect()` confirmed and the hub seen to subscribe.
+- `connect()`, the read methods, `import_files()` and the hub ran against a live Sonarr 4.0.20 and Radarr 5.14.
+  The hub subscribed on each app and sent its events.
+- `add_series()`, `add_movie()` and `delete_series()` were not part of that live run.
 - No test suite yet. `sample.py` is the only exercise of the public surface.
 
 **API surface**
@@ -10,7 +11,9 @@
   but not exposed as methods.
 - The hub carries `queue` messages, so a queue cache with the same invalidation as the library is
   possible; only `series` is applied in place today.
-- Capture `wanted/missing` and `release` into `.responses/` from a live instance.
+- `GET /command` has its keys in `CommandPayload`, but no method lists the recent commands.
+- `GET /config/naming` has its keys in `NamingConfigPayload`, but no method reads the naming settings.
+- `capture_responses.py` does not rewrite the older captures (`system_status` to `lookup`).
 - `manual_import()`, `import_files()` and `parse()` for Radarr. Radarr matches a file or a title to a
   movie, and its `ManualImport` command takes a `movieId`.
 - The `downloadIgnored` history event. No instance has sent it, so its filter number is unconfirmed.
