@@ -1,3 +1,41 @@
+# Version - 1.2.0.dev3 - [82c5313](https://github.com/k8thekat/a_sonarr_radarr/commit/82c5313)
+## Response captures and type fixes
+- *Claude AI-Assisted*
+- Bumped the version to `1.2.0.dev3`.
+
+### capture_responses.py
+- Added a script that saves live responses into `.responses/`.
+	- Lists are cut to two entries and secrets are masked.
+	- `-release` adds the interactive search capture.
+
+### _types.py
+- Added `NamingConfigPayload` for `GET /config/naming`.
+- Added `CommandBody` and the `GET /command` keys to `CommandPayload`.
+- Added `helpLink` to `ProviderField`.
+- Made `seasonSearchMaximumSingleEpisodeAge` optional on `IndexerPayload`.
+	- Radarr leaves it out.
+- Made `releaseGroup` optional on `ParsedEpisodeInfo`.
+
+### NOTES.md
+- Listed the new captures and how to rewrite them.
+
+### TODO.md
+- Updated the testing entry after the live run.
+- Removed the capture entry.
+- Added entries for a command list method and a naming settings method.
+
+## neko_devkit 0.4.0
+- *Claude AI-Assisted*
+
+### pyproject.toml
+- Moved the neko_devkit pin to v0.4.0.
+
+### uv.lock
+- Updated neko_devkit to v0.4.0.
+
+### .github/workflows/changelog.yml
+- Moved the neko_devkit pin to v0.4.0.
+
 # Version - 1.2.0.dev2 - [9412510](https://github.com/k8thekat/a_sonarr_radarr/commit/9412510)
 ## Radarr searches, history, manual import and PyPI packaging
 - *Claude AI-Assisted*
